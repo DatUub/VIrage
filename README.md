@@ -78,15 +78,23 @@ Don't touch mouse or keyboard while the flight is running:
 
 ## Which ports work
 
-VIrage works on Windows 10/11 x64 with title build **1.0.2.1** (`game_scarlett_master.exe`) across compatibility layers — without modifying game files:
+VIrage works on Windows 10/11 x64 with title build **1.0.2.1** (`game_scarlett_master.exe`) across compatibility layers, without modifying game files.
 
-| Port | Status in v1.0 | Direct boot (no save needed) |
-|---|---|---|
-| **Kelvaroq** | Actively live-validated | Yes (`kelvaroq_on_title_mapped`) |
-| **VODKA** | Actively live-validated | Yes (automatic one-shot entry gate, no save files written) |
-| **Victory** | Supported (no longer actively tested) | Yes (`victory_on_title_mapped`) |
-| **Legend** | Interactive F6, which is not in the v1.0.0 downloads (no longer actively tested) | Save-based interactive mode |
-| **Other 1.0.2.1 ports** | Supported via `mods\` or `*_LOAD_DLLS` | Automatic entry gate or save-based fallback |
+What we tested ourselves, with which version and how VIrage was started. **Works**: we ran it and the verifier passes. **Should work**: not tested by us yet, nothing known against it. **Known issue**: see the linked issue.
+
+| Port | Version tested | How VIrage was started | Status |
+|---|---|---|---|
+| **Coroq** | 1.5.1 | `virage.exe` (`--load-dlls-env COROQ_LOAD_DLLS`) | Works |
+| **LMB** (LarpMoreBetter) | 0.8.1 | `virage.exe` (`--mods-dir`) | Works (set the NVIDIA shader heap first: `larp.exe nv-profile`) |
+| **LMB** | 0.8.1 | Headless `VIrage.asi` left in `mods` | Known issue in 1.0.0 ([#159](https://github.com/VIrage-bench/VIrage/issues/159)), fixed in 1.0.1 |
+| **LMB** | 0.8.1 | VIrage-App with `bin\larp.exe` | Known issue in 1.0.0 ([#166](https://github.com/VIrage-bench/VIrage/issues/166)), fixed in 1.0.1 |
+| **VODKA** | 0.9.0 | `virage.exe` | Works, capped at 30 fps by default ([#144](https://github.com/VIrage-bench/VIrage/issues/144)) |
+| **Kelvaroq** | last release | `virage.exe` | Worked (project stopped) |
+| **Victory** | last release | `virage.exe` | Worked (no longer tested) |
+| **Legend** | 0.4.0, 0.4.1 | `virage.exe` | Known issue: hooks the same camera function, exit code 22 (fix on Legend's side) |
+| **Other 1.0.2.1 ports** | — | `mods\` folder or a `*_LOAD_DLLS` variable | Should work |
+
+Direct boot (no save, no menus) works on every port marked **Works**, through the entry gate or the port's own callback. We update this table when a port is tested again or a new one is added.
 
 > **Tip for first-time interactive runs (F6, not in the v1.0.0 downloads):** If you launch into a brand-new save interactively (without unattended Direct Boot), finish the opening story intro before benchmarking — the intro renders a much lighter scene and can interrupt the flight. Every run records whether the intro was active so results can't be mixed up accidentally.
 
