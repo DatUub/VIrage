@@ -276,6 +276,33 @@ pub fn build_launch_plan(
     Ok(steps)
 }
 
+/// `VIrage-App.log` next to the App, and in the series folder.
+fn log_file_paths(series_dir: &Path) -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    if let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)) {
+        paths.push(dir.join("VIrage-App.log"));
+    }
+    paths.push(series_dir.join("VIrage-App.log"));
+    paths
+}
+
+/// Appends one timestamped line to each log file; a file that can't be
+/// written is skipped (the log stays on screen).
+fn append_log_line(paths: &[PathBuf], line: &str) {
+    use std::io::Write as _;
+    let unix_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+    let stamp = virage_model::report::utc_iso8601_ms(unix_ms);
+    for path in paths {
+        if path.parent().is_some_and(Path::is_dir)
+            && let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path)
+        {
+            let _ = writeln!(f, "[{stamp}] {line}");
+        }
+    }
+}
+
 /// The last `n` non-empty lines the port wrote to stderr, without colour codes.
 fn stderr_tail(path: &Path, n: usize) -> Vec<String> {
     let Ok(bytes) = std::fs::read(path) else {
@@ -357,11 +384,19 @@ impl SeriesRunner {
         let pause = Duration::from_secs_f64(safe_pause_s);
 
         let join = thread::spawn(move || {
+            // The log also goes to `VIrage-App.log` next to the App and in the
+            // series folder, so a user can send it with a bug report (#164).
+            let log_files = log_file_paths(&series_dir);
             let push_log = |msg: String| {
+                append_log_line(&log_files, &msg);
                 if let Ok(mut s) = state_bg.lock() {
                     s.log.push(msg);
                 }
             };
+            append_log_line(
+                &log_files,
+                &format!("==================== series {} ====================", series_dir.display()),
+            );
 
             if let Err(e) = std::fs::create_dir_all(&series_dir) {
                 push_log(format!("ERROR: cannot create series folder: {e}"));
@@ -381,8 +416,8 @@ impl SeriesRunner {
                 }
                 if let Ok(mut s) = state_bg.lock() {
                     s.current_step = idx + 1;
-                    s.log.push(format!("[{}/{total}] {}", idx + 1, step.label));
                 }
+                push_log(format!("[{}/{total}] {}", idx + 1, step.label));
 
                 let stderr_path = series_dir.join(format!("port-stderr-{}.log", idx + 1));
                 let stderr = std::fs::File::create(&stderr_path)
@@ -510,13 +545,15 @@ impl SeriesRunner {
                 s.running = false;
                 s.cancelled = cancelled;
                 s.finished_ok = Some(all_ok && !cancelled);
-                s.log.push(if cancelled {
+                let last = if cancelled {
                     "Series cancelled.".to_owned()
                 } else if all_ok {
                     "Series finished successfully.".to_owned()
                 } else {
                     "Series stopped with errors.".to_owned()
-                });
+                };
+                append_log_line(&log_files, &last);
+                s.log.push(last);
             }
         });
 
