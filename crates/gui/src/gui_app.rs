@@ -1288,6 +1288,7 @@ impl CompanionApp {
                                 .add_sized(
                                     [half, 30.0],
                                     egui::TextEdit::singleline(&mut prof.port_exe)
+                                        .vertical_align(egui::Align::Center)
                                         .hint_text(r"D:\Ports\Victory\Victory.exe")
                                         .font(font_mono(12.2)),
                                 )
@@ -1306,6 +1307,7 @@ impl CompanionApp {
                                 .add_sized(
                                     [half, 30.0],
                                     egui::TextEdit::singleline(&mut prof.mods_dir)
+                                        .vertical_align(egui::Align::Center)
                                         .hint_text(r"D:\Ports\Victory\mods")
                                         .font(font_mono(12.2)),
                                 )
@@ -1322,6 +1324,7 @@ impl CompanionApp {
                     .add_sized(
                         [avail_w, 30.0],
                         egui::TextEdit::singleline(&mut prof.port_exe)
+                            .vertical_align(egui::Align::Center)
                             .hint_text(r"D:\Ports\Victory\Victory.exe")
                             .font(font_mono(12.2)),
                     )
@@ -1335,6 +1338,7 @@ impl CompanionApp {
                     .add_sized(
                         [avail_w, 30.0],
                         egui::TextEdit::singleline(&mut prof.mods_dir)
+                            .vertical_align(egui::Align::Center)
                             .hint_text(r"D:\Ports\Victory\mods")
                             .font(font_mono(12.2)),
                     )
@@ -1359,6 +1363,7 @@ impl CompanionApp {
                 .add_sized(
                     [avail_w, 28.0],
                     egui::TextEdit::singleline(&mut prof.game_dir)
+                        .vertical_align(egui::Align::Center)
                         .hint_text(r"Optional: protected game install directory (never written to)")
                         .font(font_mono(12.0)),
                 )
@@ -1526,7 +1531,8 @@ impl CompanionApp {
 
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 3.0;
-                    field_label(ui, p, "Route");
+                    ui.spacing_mut().interact_size.y = RUN_ROW_CONTROL_H;
+                    label_row(ui, |ui| field_label(ui, p, "Route"));
                     egui::ComboBox::from_id_salt("simple_route_select")
                         .selected_text(&self.config.settings.route)
                         .width(240.0)
@@ -1552,7 +1558,8 @@ impl CompanionApp {
 
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 3.0;
-                    ui.horizontal(|ui| {
+                    ui.spacing_mut().interact_size.y = RUN_ROW_CONTROL_H;
+                    label_row(ui, |ui| {
                         ui.spacing_mut().item_spacing.x = 5.0;
                         field_label(ui, p, "Settings Preset");
                         help_tip(
@@ -1583,11 +1590,15 @@ impl CompanionApp {
 
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 3.0;
-                    field_label(ui, p, "Measured Runs");
-                    ui.horizontal(|ui| {
+                    label_row(ui, |ui| field_label(ui, p, "Measured Runs"));
+                    ui.allocate_ui_with_layout(
+                        Vec2::new(0.0, RUN_ROW_CONTROL_H),
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |ui| {
                         ui.spacing_mut().item_spacing.x = 8.0;
                         settings_changed |= ui
-                            .add(
+                            .add_sized(
+                                [48.0, RUN_ROW_CONTROL_H],
                                 egui::DragValue::new(&mut self.config.settings.measured_runs)
                                     .range(1..=100),
                             )
@@ -1601,7 +1612,8 @@ impl CompanionApp {
                             "Why Prewarm First?",
                             "Flies the route once before timing starts so shaders and streaming caches warm up. Prewarm is stored separately and never enters your measured FPS averages.",
                         );
-                    });
+                        },
+                    );
                 });
             });
 
@@ -2176,6 +2188,7 @@ impl CompanionApp {
             if ui
                 .add(
                     egui::TextEdit::singleline(&mut self.source_asi_path)
+                        .vertical_align(egui::Align::Center)
                         .hint_text(r"Path to packaged VIrage.asi")
                         .desired_width(f32::INFINITY),
                 )
@@ -2214,6 +2227,7 @@ impl CompanionApp {
                          -> bool {
                             field_label(ui, p, label);
                             let mut te = egui::TextEdit::singleline(val)
+                                .vertical_align(egui::Align::Center)
                                 .hint_text(hint)
                                 .desired_width(f32::INFINITY);
                             if mono {
@@ -2253,6 +2267,7 @@ impl CompanionApp {
                             .add_sized(
                                 [field_w, 30.0],
                                 egui::TextEdit::singleline(&mut prof.game_dir)
+                                    .vertical_align(egui::Align::Center)
                                     .hint_text(r"Optional: protected game install directory (never written to)")
                                     .font(font_mono(12.5)),
                             )
@@ -2276,6 +2291,7 @@ impl CompanionApp {
                                             .add_sized(
                                                 [half, 30.0],
                                                 egui::TextEdit::singleline(&mut prof.extra_args)
+                                                    .vertical_align(egui::Align::Center)
                                                     .hint_text("Optional flags (quotes supported)")
                                                     .font(font_mono(12.5)),
                                             )
@@ -2294,6 +2310,7 @@ impl CompanionApp {
                                             .add_sized(
                                                 [half, 30.0],
                                                 egui::TextEdit::singleline(&mut prof.label)
+                                                    .vertical_align(egui::Align::Center)
                                                     .hint_text("e.g. victory-dx12")
                                                     .font(font_mono(12.5)),
                                             )
@@ -2751,6 +2768,7 @@ impl CompanionApp {
                                 .add_sized(
                                     [combo_w, 28.0],
                                     egui::TextEdit::singleline(&mut self.config.settings.label)
+                                        .vertical_align(egui::Align::Center)
                                         .hint_text("Optional tag (e.g. driver-572.16)")
                                         .font(font_mono(12.5)),
                                 )
@@ -3542,6 +3560,7 @@ impl CompanionApp {
                     .add_sized(
                         [input_w, 28.0],
                         egui::TextEdit::singleline(&mut self.config.results_root)
+                            .vertical_align(egui::Align::Center)
                             .hint_text(hint)
                             .font(font_mono(12.0)),
                     )
@@ -3581,6 +3600,7 @@ impl CompanionApp {
                 ui.add_sized(
                     [input_w, 28.0],
                     egui::TextEdit::singleline(&mut self.external_folder_input)
+                        .vertical_align(egui::Align::Center)
                         .hint_text(r"Paste any series folder path to compare A/B")
                         .font(font_mono(12.0)),
                 );
@@ -5452,6 +5472,23 @@ pub fn run_gui() -> Result<(), String> {
         Box::new(|cc| Ok(Box::new(CompanionApp::new(cc)?))),
     )
     .map_err(|e| format!("GUI error: {e}"))
+}
+
+/// Height of the Run Benchmark row's controls (dropdowns, number box), so
+/// they line up (#165).
+const RUN_ROW_CONTROL_H: f32 = 30.0;
+
+/// A label line of fixed height, content centred vertically, so a "?" badge
+/// next to a label doesn't push it below the labels beside it (#165).
+fn label_row(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
+    ui.allocate_ui_with_layout(
+        Vec2::new(0.0, 20.0),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            ui.set_min_height(20.0);
+            add(ui);
+        },
+    );
 }
 
 #[cfg(test)]
