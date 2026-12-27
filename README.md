@@ -91,7 +91,7 @@ What we tested ourselves, with which version and how VIrage was started. **Works
 | **VODKA** | 0.9.0 | `virage.exe` | Works, capped at 30 fps by default ([#144](https://github.com/VIrage-bench/VIrage/issues/144)) |
 | **Kelvaroq** | last release | `virage.exe` | Worked (project stopped) |
 | **Victory** | last release | `virage.exe` | Worked (no longer tested) |
-| **Legend** | 0.4.0, 0.4.1 | `virage.exe` | Known issue: hooks the same camera function, exit code 22 (fix on Legend's side) |
+| **Legend** | 0.4.1 | Headless `VIrage.asi` in `mods` | Known issue: hooks the same camera function, exit code 22 (fix on Legend's side) |
 | **Other 1.0.2.1 ports** | — | `mods\` folder or a `*_LOAD_DLLS` variable | Should work |
 
 Direct boot (no save, no menus) works on every port marked **Works**, through the entry gate or the port's own callback. We update this table when a port is tested again or a new one is added.
