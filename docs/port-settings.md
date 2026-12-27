@@ -13,7 +13,7 @@ settings' `cfg#` fingerprint.
 | Member | Meaning |
 | --- | --- |
 | `source` | `manifest` when the port published `port.json`; `environment` when read from the port's variables; `unknown` when neither |
-| `port`, `version`, `commit` | The port: from its manifest, else from the name of the executable running the game (`victory`, `kelvaroq`, `vodka`, `larp`, `minixs`, `xel`; the name itself is never recorded). `version` and `commit` only from a manifest |
+| `port`, `version`, `commit` | The port: from its manifest, else from the name of the executable running the game (`victory`, `kelvaroq`, `vodka`, `larp`, `minixs`; the name itself is never recorded). `version` and `commit` only from a manifest |
 | `settings` | Key → value, as text: the settings that are compared |
 | `info` | Manifest only: informational fields (build id, live budgets...), recorded but never compared |
 | `fingerprint` | `port_cfg#` and 12 hex digits of SHA-256 over `virage.port_settings.v1`, the port's name and the sorted `key=value` settings; `null` when unknown. The verifier recomputes it |
@@ -37,9 +37,9 @@ Comparing two series:
 
 The in-game DLL reads the variables of the port running the game, in the
 game's own process: `VICTORY_*` for Victory, `KELVAROQ_*` for Kelvaroq,
-`VODKA_*` and `LARP_*` for VODKA, `LARP_*` for LARP and MiniXS, `XEL_*` for
-XEL. Variables of other ports (the runner sets some for every port) are
-ignored. It leaves out:
+`VODKA_*` and `LARP_*` for VODKA, `LARP_*` for LARP and MiniXS.
+Variables of other ports (the runner sets some for every port) are ignored.
+It leaves out:
 
 - variables that name a file, a folder, a log, DLLs or mods (a `DIR`, `PATH`,
   `FILE`, `ROOT`, `FOLDER`, `LOG`, `DLL`, `MODS` part, plural forms included);
