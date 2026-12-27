@@ -162,6 +162,66 @@ fn script_safe_json(v: &Value) -> String {
         .replace('\u{2029}', "\\u2029")
 }
 
+/// `text` as VIrage-App writes it in a series folder's name.
+fn folder_slug(text: &str) -> String {
+    let s: String =
+        text.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '-' | '_') { c } else { '_' }).collect();
+    s.trim_matches('_').chars().take(32).collect()
+}
+
+/// The profile name in a series folder made by VIrage-App,
+/// `<YYYY-MM-DDThh-mm-ssZ>_<profile>_<route>[-<n>]`; `None` for any other name.
+fn profile_of_folder(folder: &str, route: &str) -> Option<String> {
+    let (stamp, rest) = folder.split_once('_')?;
+    let stamped = stamp.len() == 20
+        && stamp.bytes().zip(b"0000-00-00T00-00-00Z").all(|(c, p)| match p {
+            b'0' => c.is_ascii_digit(),
+            _ => c == *p,
+        });
+    if !stamped {
+        return None;
+    }
+    let route = folder_slug(route);
+    let unnumbered = rest
+        .rsplit_once('-')
+        .filter(|(_, n)| (1..=3).contains(&n.len()) && n.bytes().all(|c| c.is_ascii_digit()))
+        .map(|(name, _)| name);
+    [Some(rest), unnumbered]
+        .into_iter()
+        .flatten()
+        .find_map(|r| r.strip_suffix(route.as_str())?.strip_suffix('_'))
+        .filter(|name| !name.is_empty() && !route.is_empty())
+        .map(str::to_owned)
+}
+
+/// The port (build) a run was made with, `Null` when nothing names it: the
+/// name the user gave it (the profile in the series folder's name, else the
+/// run's label) and what the run recorded itself (the port's manifest or its
+/// executable, with version and commit), in parentheses when it adds something.
+fn port_text(d: &Value, folder: &str) -> Value {
+    let text = |ptr: &str| d.pointer(ptr).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
+    let plain = |s: &str| s.chars().filter(char::is_ascii_alphanumeric).collect::<String>().to_ascii_lowercase();
+    let label = text("/run/label");
+    let named = match profile_of_folder(folder, text("/route/name").unwrap_or("")) {
+        // The label has the same name with its dots: `LMB-0.9`, not `LMB_0_9`.
+        Some(p) => Some(label.filter(|l| plain(l).starts_with(&plain(&p))).map_or(p, str::to_owned)),
+        None => label.map(str::to_owned),
+    };
+    let recorded = text("/port_settings/port").map(|port| {
+        let parts = [Some(port.to_owned()), text("/port_settings/version").map(str::to_owned), text("/port_settings/commit").map(|c| c.chars().take(12).collect())];
+        parts.into_iter().flatten().collect::<Vec<String>>()
+    });
+    match (named, recorded) {
+        (Some(n), Some(r)) => {
+            let new: Vec<&str> = r.iter().filter(|x| !plain(&n).contains(&plain(x))).map(String::as_str).collect();
+            json!(if new.is_empty() { n } else { format!("{n} ({})", new.join(" ")) })
+        }
+        (Some(n), None) => json!(n),
+        (None, Some(r)) => json!(r.join(" ")),
+        (None, None) => Value::Null,
+    }
+}
+
 fn run_json(r: &ReportRun, group: usize) -> Value {
     let d = &r.doc;
     let s = |ptr: &str| d.pointer(ptr).and_then(Value::as_str).unwrap_or("").to_owned();
@@ -191,6 +251,7 @@ fn run_json(r: &ReportRun, group: usize) -> Value {
         "verified": r.verified,
         "route": s("/route/name"),
         "route_sha": s("/route/sha256"),
+        "port": port_text(d, &r.group),
         "m": metrics,
         "cold": d.get("suspected_cold_cache") == Some(&Value::Bool(true)),
         "fg": d
@@ -961,6 +1022,40 @@ mod tests {
         // Compiled into the .asi: other line ends would change mod_sha256
         // (.gitattributes pins them).
         assert!(!TEMPLATE.contains('\r'), "report_template.html must have LF line ends");
+    }
+
+    #[test]
+    fn every_run_names_its_port() {
+        let doc = |label: &str, port: Value| json!({ "run": { "label": label }, "route": { "name": "city_60s" }, "port_settings": port });
+        let of = |folder: &str, label: &str, port: Value| port_text(&doc(label, port), folder);
+        let larp = json!({ "source": "environment", "port": "larp", "version": null, "commit": null });
+        // Runs of 1.0.0 have no label from VIrage-App: the folder names the profile.
+        assert_eq!(of("2026-12-27T10-22-57Z_Suspect_city_60s", "", Value::Null), json!("Suspect"));
+        assert_eq!(of("2026-12-27T10-22-57Z_Suspect_city_60s-2", "", Value::Null), json!("Suspect"));
+        assert_eq!(of("2026-12-26T17-03-06Z_LMP_0_9_city_60s", "", larp.clone()), json!("LMP_0_9 (larp)"));
+        // With the label the name keeps its dots.
+        assert_eq!(of("2026-12-26T17-03-06Z_LMP_0_9_city_60s", "LMP-0.9-dx12", Value::Null), json!("LMP-0.9-dx12"));
+        assert_eq!(of("2026-12-26T17-03-06Z_LMP_0_9_city_60s", "test-3", Value::Null), json!("LMP_0_9"));
+        // Any other folder name says nothing about the port.
+        for folder in ["my best run", "20261225-092436Z_city_60s", "2026-12-27T10-22-57Z_city_60s", "2026-12-27T10-22-57Z_Suspect_other", ""] {
+            assert_eq!(of(folder, "", Value::Null), Value::Null, "{folder}");
+            assert_eq!(of(folder, "kelvaroq-0.3.1", Value::Null), json!("kelvaroq-0.3.1"), "{folder}");
+        }
+        // The port's own manifest adds its version and commit, once.
+        let full = json!({ "source": "manifest", "port": "Vodka", "version": "0.9.0", "commit": "0123456789abcdef" });
+        assert_eq!(of("x", "", full.clone()), json!("Vodka 0.9.0 0123456789ab"));
+        assert_eq!(of("x", "vodka-0.9.0", full.clone()), json!("vodka-0.9.0 (0123456789ab)"));
+        assert_eq!(of("x", "my-build", full), json!("my-build (Vodka 0.9.0 0123456789ab)"));
+
+        // The page, its title and the graphic's table show it.
+        let mut r = run("2026-12-27T10-22-57Z_Suspect_city_60s", 1, 60.0, false, false);
+        r.doc["run"]["label"] = json!("");
+        r.doc["route"]["name"] = json!("city_60s");
+        let d = data_of(&render(&[r], "2026-12-27T12:00:00Z").unwrap());
+        assert_eq!(d["runs"][0]["port"], json!("Suspect"));
+        for part in ["{ label: 'Port / build', cell:", "fit('rage \u{b7} ' + ports,", "text: 'Port: ' + ports"] {
+            assert!(TEMPLATE.contains(part), "{part}");
+        }
     }
 
     #[test]
