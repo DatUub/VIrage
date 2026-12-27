@@ -983,8 +983,8 @@ footer .mark .url { color: var(--text-primary); font-weight: 600; margin-left: 1
     if (ups.length) {
       meta.append(el('span', {
         class: 'chip',
-        title: 'Upscaler DLLs found in the game process. Not proof of use: check the port settings for active upscaling.',
-        text: 'Upscaler DLLs: ' + ups.join(' / ')
+        title: 'Upscaler files found in the game process. They do not show which upscaler is active: a port can load files it does not use, and NVIDIA drivers can load DLSS under another file name, which is not listed here. The port settings show the active one.',
+        text: 'Upscaler files loaded: ' + ups.join(' / ') + ' (may not be in use)'
       }));
     }
     bar.replaceChildren(

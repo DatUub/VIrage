@@ -1070,6 +1070,13 @@ mod tests {
     }
 
     #[test]
+    fn upscaler_chip_does_not_claim_an_active_upscaler() {
+        // Only loaded files are known: a player on DLSS saw "Upscaler DLLs: XeSS".
+        assert!(TEMPLATE.contains("'Upscaler files loaded: ' + ups.join(' / ') + ' (may not be in use)'"));
+        assert!(!TEMPLATE.contains("'Upscaler DLLs: '"));
+    }
+
+    #[test]
     fn template_has_one_data_slot_and_no_html_sinks() {
         assert_eq!(TEMPLATE.matches(DATA_MARKER).count(), 1);
         for sink in ["innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function"] {

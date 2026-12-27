@@ -125,7 +125,7 @@ When comparing two runs in `report.html` or the Companion App, identical setting
 ### Frame Generation & Upscalers
 - **Native FPS vs. Frame Generation:** `native_engine_fps` counts only the game's real engine frames. Frame Generation (`FG:Off`, `FG:x2`, `FG:x3`) is detected passively via Windows DXGI ETW without hooking graphics APIs.
   - *If you see `FG:?` (`unavailable`):* add your Windows user to the **"Performance Log Users"** group (then sign out and back in) so Windows allows reading DXGI ETW events without running as administrator.
-- **Upscaler modules:** Automatically detects loaded DLSS / DLSS-G / DLSS-RR / FSR / XeSS DLLs from a fixed whitelist (without scanning unrelated processes).
+- **Upscaler modules:** Automatically detects loaded DLSS / DLSS-G / DLSS-RR / FSR / XeSS DLLs from a fixed whitelist (without scanning unrelated processes). This is not the active upscaler: a port can load files it does not use, and NVIDIA drivers can load DLSS under another file name, which is not listed. The port's own settings show the active one.
 
 ### Privacy
 Results never contain your Windows username, names of other running apps, window titles, or personal file paths. Background load is recorded as **numbers only**, and the verifier fails any document that still contains an absolute path.
