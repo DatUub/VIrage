@@ -215,7 +215,7 @@ For CI, benchmark labs, and launchers (especially with the **Headless package** 
 | `VIRAGE_BETWEEN_RUNS_PAUSE_S` | `between_runs_pause_s` (seconds between runs in one process) |
 | `VIRAGE_ROUTE` | `route` (relative `.flight` or VIrage `.toml` track) |
 | `VIRAGE_OUTPUT` | `output_dir` |
-| `VIRAGE_LABEL` | `label` (e.g. `kelvaroq-0.3.1-fsr`) |
+| `VIRAGE_LABEL` | `label` (e.g. `kelvaroq-0.3.1-fsr`): names the port (build) in the report and its graphic. VIrage-App uses the profile's name when no label is set |
 | `VIRAGE_PRESET` | `preset` (`custom`, `1080p-standard`, `1440p-high`) |
 | `VIRAGE_OVERLAY` | `overlay` (`on`, `between_runs`, `off`) |
 | `VIRAGE_SNAPSHOTS=1` | `proof_screenshots = true`: enable optional post-run foreground verification PNGs |

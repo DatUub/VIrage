@@ -70,6 +70,11 @@ pub fn build_launch_plan(
     settings: &RunSettings,
     series_dir: &Path,
 ) -> Result<Vec<LaunchStep>, String> {
+    // Without a label of its own a profile goes by its name, so every run says
+    // which port (build) it was made with.
+    let named = PortProfile { label: profile.name.clone(), ..profile.clone() };
+    let profile = if sanitize_label(&profile.label).is_empty() { &named } else { profile };
+
     if profile.port_exe.trim().is_empty() {
         return Err("port executable path is empty".to_owned());
     }
@@ -635,6 +640,22 @@ mod tests {
         assert_eq!(snap2.current_step, 1);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_run_carries_the_profile_name_when_the_profile_has_no_label() {
+        let label_of = |name: &str, label: &str, run_label: &str| {
+            let mut profile = sample_profile();
+            profile.name = name.into();
+            profile.label = label.into();
+            let settings = RunSettings { label: run_label.into(), ..RunSettings::default() };
+            let plan = build_launch_plan(&profile, &settings, Path::new(r"D:\Results\s1")).unwrap();
+            plan[0].env.iter().find(|(k, _)| k == "VIRAGE_LABEL").map(|(_, v)| v.clone())
+        };
+        assert_eq!(label_of("LMB 0.9", "", "").as_deref(), Some("LMB-0.9"));
+        assert_eq!(label_of("LMB 0.9", "", "dx12").as_deref(), Some("LMB-0.9-dx12"));
+        assert_eq!(label_of("LMB 0.9", "lmb-test", "").as_deref(), Some("lmb-test"));
+        assert_eq!(label_of("", "", ""), None);
     }
 
     #[test]
