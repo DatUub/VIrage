@@ -44,6 +44,14 @@ Reject mismatched builds or presets, substituted or duplicate passes, missing or
 
 **Last-pass exception** — exit code 21 (`run_invalid`) can mean the final 220 km/h pass failed. Preserve the files. If only pass 7 failed, show it as failed and keep the first six qualifying results with their individual seals. Verify those folders separately. Never infer six successful passes from the exit code alone.
 
+## Pictures
+
+Turn on the **port's** FPS overlay. Keep the game in front at the preset's output size. Both builds request lossless PNGs after measurement at the start and midpoint of the same route, with the time and weather scheduled there. VIrage hides its own overlay. A missing, blank or wrong-size client image is skipped. There is no desktop fallback.
+
+In the first pass, look for **Send first** in the text or HTML report, or `snapshots.items[].send_first` in JSON. Send that one original PNG separately. The selection uses the smaller available picture within [Fluxer's free 25 MB file limit](https://fluxer.com/plutonium). Keep the others or link additional messages. If the first pass has no usable image, choose one from a later pass manually. Nothing uploads automatically.
+
+Each item records the PNG size in bytes, width, height, render size when known, route time and SHA-256. For A/B inspection select matching pass folders in the App. **Actual pixels (1:1)** scrolls both sides together. The offline report embeds verified files up to 100 MB total. Keep the original run folders for additional images. Check the port overlay, HDR colours and sharpness on a real port before accepting a build.
+
 ## Offline import examples
 
 From a clean checkout in PowerShell, generate both sample folders with the real writer, simulated frames and test hardware. The test refuses to overwrite an existing export.
@@ -54,4 +62,4 @@ cargo test --locked -p virage-asi portwatch_offline_samples
 Remove-Item Env:VIRAGE_WRITE_PORTWATCH_SAMPLES
 ```
 
-Use `local/portwatch-samples/portwatch-series-x` and `local/portwatch-samples/portwatch-series-s`. These fixtures have a synthetic marker in `notes` and no real port or version. Keep them out of live boards.
+Use `local/portwatch-samples/portwatch-series-x` and `local/portwatch-samples/portwatch-series-s`. The first pass includes a synthetic colour pattern at the preset output size. These fixtures have a synthetic marker in `notes` and no real port or version. Keep them out of live boards.

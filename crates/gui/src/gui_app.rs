@@ -1580,7 +1580,11 @@ impl CompanionApp {
                         .width(165.0)
                         .show_ui(ui, |ui| {
                             for pr in Preset::ALL {
-                                if ui.selectable_label(self.config.settings.preset == pr, pr.display_name()).clicked()                                {                                    self.config.settings.select_preset(pr);
+                                if ui
+                                    .selectable_label(self.config.settings.preset == pr, pr.display_name())
+                                    .clicked()
+                                {
+                                    self.config.settings.select_preset(pr);
                                     settings_changed = true;
                                 }
                             }
@@ -2644,7 +2648,11 @@ impl CompanionApp {
                                 .width(combo_w.min(240.0))
                                 .show_ui(ui, |ui| {
                                     for pr in Preset::ALL {
-                                        if ui.selectable_label(self.config.settings.preset == pr, pr.display_name()).clicked()                                        {                                            self.config.settings.select_preset(pr);
+                                        if ui
+                                            .selectable_label(self.config.settings.preset == pr, pr.display_name())
+                                            .clicked()
+                                        {
+                                            self.config.settings.select_preset(pr);
                                             changed = true;
                                         }
                                     }
@@ -2721,15 +2729,14 @@ impl CompanionApp {
                                     ui,
                                     p,
                                     "Post-Run Verification Snapshots",
-                                    "After timing finishes (never during measurement), captures fixed-angle proof screenshots via Windows DWM so anyone inspecting report.html can confirm both runs rendered the exact same scene.",
+                                    "After timing finishes (never during measurement), captures fixed-angle proof screenshots at client resolution for the offline report. Keep the port's own stats overlay on and the game in front.",
                                 );
                             });
-                            changed |= ui
-                                .checkbox(
-                                    &mut self.config.settings.proof_screenshots,
-                                    "Post-run verification snapshots (non-invasive, no DXGI hook)",
-                                )
-                                .changed();
+                            let optional = !self.config.settings.preset.is_portwatch();
+                            changed |= ui.add_enabled(optional, egui::Checkbox::new(
+                                &mut self.config.settings.proof_screenshots,
+                                "Full-size PNGs after measurement (foreground game only)",
+                            )).changed();
                             ui.end_row();
 
                             ui.horizontal(|ui| {
@@ -5488,6 +5495,7 @@ fn portwatch_checklist(ui: &mut Ui, preset: Preset, p: &Palette) {
     callout_frame(p, Tone::Accent).show(ui, |ui| {
         ui.label(RichText::new(format!("Set in your port before starting: {setup}")).strong());
         ui.label("2/3 scaling · motion blur off · frame generation off. VIrage only checks these settings.");
+        ui.label("Keep the game in front with the port's FPS overlay on. Full-size PNGs are saved after measurement.");
         ui.label("Reference track · 7 passes · 1 prewarm + 1 measured run each. Allow about 50 min. Update the mod and tracks first.");
     });
 }

@@ -558,7 +558,6 @@ impl Context {
                 .expect("non-static route always has a built ArcSpline");
             Arc::new(FlightPass::new(route, spline, env))
         };
-        #[cfg_attr(not(feature = "interactive"), allow(unused_mut))]
         let mut plan = Plan::from_pass(
             kind,
             pass,
@@ -566,7 +565,6 @@ impl Context {
             self.config.max_streaming_pause_ms,
             max_frames,
         );
-        #[cfg(feature = "interactive")]
         if self.config.proof_screenshots && kind != RunKind::Prewarm {
             plan.snapshot_times_s = if self.route.route.static_camera {
                 vec![0.0]
@@ -2380,17 +2378,18 @@ fn fly(ctx: &Context, rt: &'static Runtime, dir: &Path, kind: RunKind, index: us
             // hiding the overlay (no timeout/cancel raced ahead).
             let still_holding = {
                 let cur = rt.status();
-                cur.run_id == run_id && cur.phase == Phase::Snapshots && cur.snapshot_index == Some(idx)
+                cur.run_id == run_id && cur.snapshot_ready && cur.snapshot_index == Some(idx)
             };
             if still_holding {
-                match crate::snapshot::capture_and_write(dir, &kind.stem(), idx, st.snapshot_t_s) {
+                let applied = settings.end.as_ref().and_then(|r| r.as_ref().ok());
+                match crate::snapshot::capture_and_write(dir, &kind.stem(), idx, st.snapshot_t_s, applied) {
                     Ok(entry) => {
                         // Reject if the pose timed out/changed mid-capture so
                         // we never seal pixels from a later pose under `idx`.
                         let still_same = {
                             let cur = rt.status();
                             cur.run_id == run_id
-                                && cur.phase == Phase::Snapshots
+                                && cur.snapshot_ready
                                 && cur.snapshot_index == Some(idx)
                         };
                         if still_same {
@@ -2481,14 +2480,12 @@ fn fly(ctx: &Context, rt: &'static Runtime, dir: &Path, kind: RunKind, index: us
         }
         let upscalers = crate::upscaler::detect_loaded();
         info!("{}: upscaler runtimes loaded (not proof of use) {}", kind.stem(), upscalers.short());
+        // One priority picture for the entire track, from its first pass.
+        if c.preset.is_portwatch() && ctx.passes.first().is_some_and(|p| p.sha256 == ctx.route.sha256) {
+            crate::snapshot::mark_first(&mut snapshot_items);
+        }
         let snapshots = if !c.proof_screenshots || kind == RunKind::Prewarm {
             SnapshotsRecord::disabled()
-        } else if cfg!(not(feature = "interactive")) || snapshot_failed.as_deref() == Some("headless_disabled") {
-            SnapshotsRecord {
-                enabled: true,
-                status: "headless_disabled".to_owned(),
-                items: Vec::new(),
-            }
         } else if expected_snapshots > 0 && snapshot_items.len() == expected_snapshots && snapshot_failed.is_none() {
             SnapshotsRecord {
                 enabled: true,
@@ -2860,6 +2857,8 @@ mod tests {
                 for (i, kind) in ctx.config.run_plan().into_iter().enumerate() {
                     let mut sim = Sim::new();
                     let mut p = ctx.plan(kind);
+                    assert_eq!(p.snapshot_times_s.len(), if i == 0 { 0 } else { 2 });
+                    // This fixture has no window. The capture tests exercise pixels separately.
                     p.snapshot_times_s.clear();
                     sim.engine.start(p).unwrap();
                     for n in 0..60_000 {
@@ -2871,7 +2870,24 @@ mod tests {
                     let result = sim.engine.take_result().unwrap();
                     assert!(result.valid(), "{name} {:?}", result.invalid_reason);
                     let frames = result.frames.len() as u64;
+                    // Include a full-size test pattern in the first exported
+                    // pass for importers. No game, desktop or live capture.
+                    let snapshots = if export && index == 0 && kind != RunKind::Prewarm {
+                        let [w, h] = output;
+                        let mut rgb = vec![0; (w * h * 3) as usize];
+                        for (i, px) in rgb.as_chunks_mut::<3>().0.iter_mut().enumerate() {
+                            let (x, y) = (i as u32 % w, i as u32 / w);
+                            *px = [(x * 255 / w) as u8, (y * 255 / h) as u8, ((x / 32 + y / 32) % 2 * 255) as u8];
+                        }
+                        let mut items = vec![crate::snapshot::write_rgb_snapshot(&dir, &kind.stem(), 0, 0.0, w, h, &rgb).unwrap()];
+                        items[0].render = Some(snap.render);
+                        crate::snapshot::mark_first(&mut items);
+                        Some(SnapshotsRecord { enabled: true, status: "partial".into(), items })
+                    } else {
+                        None
+                    };
                     let extras = Extras {
+                        snapshots,
                         frame_generation: FrameGenCheck::measured(frames, 1, frames),
                         settings: SettingsRecord { start: Ok(snap.clone()), end: Ok(snap.clone()), prewarm: prewarm.clone() },
                         first_flight_in_process: kind == RunKind::Prewarm,
@@ -3560,15 +3576,8 @@ mod tests {
         let ctx = context(&dir, config);
         std::fs::write(dir.join(&ctx.route.file_name), &ctx.route.bytes).unwrap();
         let mut sim = Sim::new();
-        #[cfg_attr(feature = "interactive", allow(unused_mut))]
-        let mut p = ctx.plan(RunKind::Measured(1));
-        #[cfg(feature = "interactive")]
+        let p = ctx.plan(RunKind::Measured(1));
         assert_eq!(p.snapshot_times_s, vec![0.0]);
-        #[cfg(not(feature = "interactive"))]
-        {
-            assert!(p.snapshot_times_s.is_empty(), "headless plan must not schedule snapshot poses");
-            p.snapshot_times_s = vec![0.0];
-        }
         sim.engine.start(p).unwrap();
 
         let mut captured = Vec::new();
@@ -3615,12 +3624,18 @@ mod tests {
         validate_run(&doc).unwrap();
         assert!(write_series_files(&ctx, &dir, None, "20261215-140000Z_f4", vec![(file.clone(), doc.clone())], false));
 
+        let page = std::fs::read_to_string(dir.join("report.html")).unwrap();
+        assert!(page.contains(r#"<span id="proof-0-0">iVBOR"#));
+        assert!(!page.contains(dir.to_str().unwrap()));
+
         // Tamper with the PNG bytes on disk -> verifier must reject the series.
         std::fs::write(dir.join("run_01_snap_01.png"), b"corrupted").unwrap();
         assert!(
             !write_series_files(&ctx, &dir, None, "20261215-140000Z_f4", vec![(file, doc)], false),
             "tampered snapshot PNG must fail verification"
         );
+        let page = std::fs::read_to_string(dir.join("report.html")).unwrap();
+        assert!(!page.contains(r#"<span id="proof-0-0">"#));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
