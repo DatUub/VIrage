@@ -1830,7 +1830,7 @@ impl CompanionApp {
                                 None,
                             ),
                             _ => {
-                                let ups_sub = format!("Upscaler DLLs: {}", row.upscalers);
+                                let ups_sub = format!("Upscaler files loaded: {}", row.upscalers);
                                 kpi_tile(
                                     ui,
                                     p,
