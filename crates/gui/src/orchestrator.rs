@@ -76,7 +76,7 @@ pub fn is_title_runner(program: &Path) -> bool {
     matches!(
         stem,
         "larp" | "minixs" | "vodka" | "victory" | "coroq-engine" | "kelvaroq-engine" | "legend-fac" | "tequila"
-    ) || ["larp-", "larp_", "minixs-", "minixs_"]
+    ) || ["larp-", "larp_", "minixs-", "minixs_", "vodka-"]
         .iter()
         .any(|p| stem.starts_with(p) && !stem.contains("launcher"))
 }
@@ -345,6 +345,23 @@ fn log_file_paths(series_dir: &Path) -> Vec<PathBuf> {
     paths
 }
 
+/// Keep path boundaries visible to the log redactor. Without quotes it
+/// treats the port, the verb and the title as a single path with spaces.
+fn command_text(program: &Path, args: &[String]) -> String {
+    let mut line = format!("  \"{}\"", program.display());
+    for arg in args {
+        line.push(' ');
+        if arg.is_empty() || arg.contains(char::is_whitespace) || virage_model::privacy::has_absolute_path(arg) {
+            line.push('"');
+            line.push_str(arg);
+            line.push('"');
+        } else {
+            line.push_str(arg);
+        }
+    }
+    line
+}
+
 /// Appends one timestamped line to each log file; a file that can't be
 /// written is skipped (the log stays on screen).
 fn append_log_line(paths: &[PathBuf], line: &str) {
@@ -499,11 +516,7 @@ impl SeriesRunner {
                 let stderr = std::fs::File::create(&stderr_path)
                     .map(Stdio::from)
                     .unwrap_or_else(|_| Stdio::null());
-                push_log(format!(
-                    "  {} {}",
-                    step.program.display(),
-                    step.args.join(" ")
-                ));
+                push_log(command_text(&step.program, &step.args));
                 let mut cmd = Command::new(&step.program);
                 cmd.args(&step.args)
                     .stdin(Stdio::null())
@@ -951,7 +964,9 @@ mod tests {
             ..PortProfile::default()
         };
         let args = port_args(&profile, Path::new(&profile.port_exe)).unwrap();
-        assert_eq!(port_args(&profile, Path::new("Tequila.exe")).unwrap(), args);
+        for name in ["Tequila.exe", "vodka-continued.exe", "VODKA-ZNVER5.EXE"] {
+            assert_eq!(port_args(&profile, Path::new(name)).unwrap(), args, "{name}");
+        }
         assert_eq!(args[0], "run");
         assert_eq!(PathBuf::from(&args[1]), dir.join("title.exe"));
         assert_eq!(&args[2..], ["--execute", "--console", "series-s"]);
@@ -973,6 +988,30 @@ mod tests {
         assert!(is_title_runner(Path::new(r"D:\LMB\bin\larp.exe")));
         assert!(is_title_runner(Path::new("/opt/legend/Legend-FAC.exe")));
         assert!(!is_title_runner(Path::new(r"D:\LMB\larp-launcher.exe")));
+    }
+
+    #[test]
+    fn vodka_variants_require_a_game_but_launchers_do_not() {
+        for name in [r"D:\Ports\Vodka-Continued.exe", "/opt/ports/vodka-znver5.exe"] {
+            let path = Path::new(name);
+            assert!(is_title_runner(path));
+            assert!(port_args(&PortProfile::default(), path).unwrap_err().contains("game folder"));
+        }
+        for name in ["vodka-launcher.exe", "Vodka-Continued-Launcher.EXE", "vodkautils.exe"] {
+            assert!(!is_title_runner(Path::new(name)), "{name}");
+        }
+    }
+
+    #[test]
+    fn shared_log_keeps_the_port_and_verb_but_no_local_directories() {
+        let line = command_text(
+            Path::new(r"C:\Users\Tester\Port build\vodka-continued.exe"),
+            &["run".into(), r"D:\Game Files\game_scarlett_master.exe".into(), "--execute".into()],
+        );
+        assert_eq!(
+            virage_model::privacy::redact_paths(&line),
+            r#"  "<path>\vodka-continued.exe" run "<path>\game_scarlett_master.exe" --execute"#
+        );
     }
 
     #[test]
