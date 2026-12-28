@@ -174,6 +174,9 @@ impl Runtime {
             // SAFETY: `frame` is rcx of camManager::CommitRenderedFrame, the
             // camFrame being committed on this very call.
             unsafe { self.title.write_camera(frame as *mut u8, &cam) };
+            if let Some(p) = cam.pose {
+                crate::script_cam::note_pose([p.pos.x, p.pos.y, p.pos.z], cam.fov_deg);
+            }
         }
     }
 
@@ -188,6 +191,13 @@ impl Runtime {
     fn script_tick(&self) {
         self.script_calls.fetch_add(1, Ordering::Relaxed);
         let order = self.engine_guard().order();
+        // Hold a script camera while a run drives the camera, so the game's
+        // idle cinematic camera (letterbox bars) never starts (#178).
+        let active = matches!(
+            self.engine_guard().phase(),
+            crate::engine::Phase::Warmup | crate::engine::Phase::Measuring
+        );
+        crate::script_cam::tick(self.title.base, active);
         let startup = self.startup.load(Ordering::Acquire) == STARTUP_REQUESTED;
         if order == Order::None && !startup && !self.script_idle_work.load(Ordering::Relaxed) {
             return;
