@@ -93,14 +93,32 @@ pub fn capture_and_write(
     t_s: f64,
     applied: Option<&virage_model::settings::Snapshot>,
 ) -> Result<SnapshotEntry, String> {
-    let (w, h, bgra) = win::capture_own_window_bgra()?;
+    write_client_capture(
+        dir,
+        stem,
+        pose_index,
+        t_s,
+        applied,
+        win::capture_own_window_bgra()?,
+    )
+}
+
+fn write_client_capture(
+    dir: &Path,
+    stem: &str,
+    pose_index: u32,
+    t_s: f64,
+    applied: Option<&virage_model::settings::Snapshot>,
+    (w, h, bgra): (u32, u32, Vec<u8>),
+) -> Result<SnapshotEntry, String> {
     if let Some(s) = applied
         && s.output != [w, h]
     {
-        return Err(format!(
-            "client {w}x{h} differs from output {}x{}",
-            s.output[0], s.output[1]
-        ));
+        crate::info!(
+            "proof PNG keeps the {w}x{h} client pixels (game output {}x{})",
+            s.output[0],
+            s.output[1]
+        );
     }
     let rgb = bgra_to_rgb(&bgra);
     if rgb.as_chunks::<3>().0.iter().all(|p| p[..] == rgb[..3]) {
@@ -281,6 +299,48 @@ mod win {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn smaller_foreground_client_keeps_its_own_pixels_and_the_real_render_size() {
+        use virage_model::settings::{Raw, Snapshot};
+        let applied = Snapshot::decode(&Raw {
+            block: crate::settings::tests::sample_block(crate::title::PREFERRED_BASE),
+            output: [3840, 2160],
+            render: [2560, 1440],
+            scaling_applied: 0,
+            pending_apply: false,
+            restart_pending: false,
+        })
+        .unwrap();
+        let dir = std::env::temp_dir().join(format!("virage-window-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (w, h) in [(1920u32, 1080u32), (2560, 1440)] {
+            let mut bgra = vec![0x44; (w * h * 4) as usize];
+            bgra[0] = 0xff;
+            let item =
+                write_client_capture(&dir, "run_01", 0, 0.0, Some(&applied), (w, h, bgra)).unwrap();
+            assert_eq!(item.render, Some([2560, 1440]));
+            assert_eq!([item.width, item.height], [w, h]);
+            let reader = png::Decoder::new(std::io::BufReader::new(
+                std::fs::File::open(dir.join(&item.file)).unwrap(),
+            ))
+            .read_info()
+            .unwrap();
+            assert_eq!(reader.info().size(), (w, h));
+            drop(reader);
+            std::fs::remove_file(dir.join(item.file)).unwrap();
+        }
+        let blank = write_client_capture(
+            &dir,
+            "run_01",
+            0,
+            0.0,
+            Some(&applied),
+            (10, 10, vec![0; 400]),
+        );
+        assert!(blank.unwrap_err().contains("blank"));
+        std::fs::remove_dir(dir).unwrap();
+    }
 
     #[test]
     fn one_smallest_attachment_is_marked() {

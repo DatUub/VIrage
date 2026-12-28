@@ -1292,6 +1292,12 @@ impl RunReport {
                 sn.items.len()
             );
             for picture in &sn.items {
+                if let Ok(end) = &self.settings.end && end.output != [picture.width, picture.height] {
+                    t += &format!(
+                        "{} captures a {}x{} window, game output {}x{}\n",
+                        picture.file, picture.width, picture.height, end.output[0], end.output[1]
+                    );
+                }
                 if picture.send_first {
                     t += &format!("Send first: {} ({}x{})\n", picture.file, picture.width, picture.height);
                 }

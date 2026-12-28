@@ -156,7 +156,7 @@ Results are written to `mods\VIrage\results\<YYYYMMDD-hhmmssZ>_<route>[_<label>]
 - **Memory (every 0.5 s):** process VRAM, VRAM budget, shared GPU memory, working set, and commit size.
 - **Background load (numbers only):** CPU, RAM, VRAM, and per-engine GPU contention of all other processes, process count (`K32EnumProcesses`), and `CLEAN` vs. `ELEVATED_BACKGROUND_LOAD`. The CPU load of Windows' own `System`, `Memory Compression` and `dwm` (desktop compositor) processes is recorded separately and does not decide the verdict.
 - **Game settings (117 reflected fields):** graphics, advanced, and video blocks, base profile (`Series S` when `HKLM\...\OEM\ConsoleMode == 0x60`, otherwise `Series X`), applied output/render size, and scaling mode.
-- **Verification pictures** (`proof_screenshots = true` / `VIRAGE_SNAPSHOTS=1`, automatic with [PortWatch](docs/portwatch.md)) — both DLLs capture up to two full-size PNGs after measurement, only from the foreground client. Compare matching poses offline under **Post-run pictures** in `report.html`. Missing pictures leave the measurement intact.
+- **Verification pictures** (`proof_screenshots = true` / `VIRAGE_SNAPSHOTS=1`, automatic with [PortWatch](docs/portwatch.md)) — both DLLs capture up to two PNGs at the foreground game window's actual resolution after measurement. The report flags differences from game output. Compare matching poses offline under **Post-run pictures** in `report.html`. Missing pictures leave the measurement intact.
 - **System info:** Windows build, CPU, RAM, and every GPU with exact driver version.
 
 ### When a run is INVALID

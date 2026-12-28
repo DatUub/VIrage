@@ -357,7 +357,7 @@ footer .mark .url { color: var(--text-primary); font-weight: 600; margin-left: 1
     <h2>Post-run pictures</h2>
     <label>Camera position <select id="proof-pose"></select></label>
     <button type="button" id="proof-zoom" aria-pressed="false">Actual pixels (1:1)</button>
-    <p class="hint">Render → captured output. Scroll either picture at 1:1 to inspect the same area on both sides.</p>
+    <p class="hint">The PNG keeps the original game window pixels. Scroll either picture at 1:1 to inspect the same area on both sides.</p>
     <div id="proof-view"></div>
   </section>
   <section class="card adv-only" hidden>
@@ -1424,10 +1424,17 @@ footer .mark .url { color: var(--text-primary); font-weight: 600; margin-left: 1
       for (const x of entries.get(poses.value) || []) {
         const i = x.item;
         const figure = el('figure');
-        const size = i.render ? i.render.join('×') + ' → ' : '';
+        const output = x.r.game_output;
+        const known = Array.isArray(output) && output.length === 2 && output.every(n => Number.isInteger(n) && n > 0);
+        const mismatch = known && (i.width !== output[0] || i.height !== output[1]);
+        const sizes = [];
+        if (i.render) sizes.push('Render ' + i.render.join('×'));
+        if (known) sizes.push('Output ' + output.join('×'));
+        sizes.push('PNG ' + i.width + '×' + i.height);
         const weight = i.bytes ? ' · ' + fmt(i.bytes / 1000000, 2) + ' MB' : '';
         figure.append(el('figcaption', null, el('strong', { text: sideName(x.r.group) }),
-          el('div', { class: 'hint', text: size + i.width + '×' + i.height + weight }),
+          el('div', { class: 'hint', text: sizes.join(' · ') + weight }),
+          mismatch ? el('span', { class: 'chip', text: 'Capture differs from game output' }) : null,
           i.send_first && x.node ? el('span', { class: 'chip', text: 'Send first' }) : null,
           el('code', { text: i.file })));
         if (x.node) {
@@ -1445,8 +1452,10 @@ footer .mark .url { color: var(--text-primary); font-weight: 600; margin-left: 1
       for (const pane of panes) {
         pane.addEventListener('scroll', function () {
           for (const peer of panes) if (peer !== pane) {
-            peer.scrollLeft = pane.scrollLeft;
-            peer.scrollTop = pane.scrollTop;
+            const dx = pane.scrollWidth - pane.clientWidth;
+            const dy = pane.scrollHeight - pane.clientHeight;
+            if (dx > 0) peer.scrollLeft = Math.round(pane.scrollLeft / dx * (peer.scrollWidth - peer.clientWidth));
+            if (dy > 0) peer.scrollTop = Math.round(pane.scrollTop / dy * (peer.scrollHeight - peer.clientHeight));
           }
         });
       }

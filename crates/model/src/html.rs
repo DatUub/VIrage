@@ -292,6 +292,7 @@ fn run_json(r: &ReportRun, group: usize) -> Value {
             .and_then(Value::as_str)
             .map_or_else(|| format!("settings not read ({})", s("/settings/status")), str::to_owned),
         "res": resolution_text(d),
+        "game_output": d.pointer("/settings/end/applied/output"),
         "spikes": d.get("top_spikes").cloned().unwrap_or_else(|| json!([])),
         "t": t,
         "dt": dt,

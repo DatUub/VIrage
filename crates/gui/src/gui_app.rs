@@ -5495,7 +5495,7 @@ fn portwatch_checklist(ui: &mut Ui, preset: Preset, p: &Palette) {
     callout_frame(p, Tone::Accent).show(ui, |ui| {
         ui.label(RichText::new(format!("Set in your port before starting: {setup}")).strong());
         ui.label("Any upscaler · motion blur off · frame generation off. VIrage checks the actual resolutions.");
-        ui.label("Keep the game in front with the port's FPS overlay on. Full-size PNGs are saved after measurement.");
+        ui.label("Keep the game in front with the port's FPS overlay on. PNGs use the actual game window size.");
         ui.label("Reference track · 7 passes · 1 prewarm + 1 measured run each. About 24 min, depending on the system. Update the mod and tracks first.");
     });
 }
