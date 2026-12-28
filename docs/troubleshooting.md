@@ -16,7 +16,8 @@ codes and `failure.code` values are listed in [Failure codes](failures.md).
 ## "VIrage-App: the port exited with code 2"
 
 The port printed its usage and stopped: it didn't get the command line it
-expects. Ports started directly (`larp.exe`, `vodka.exe`, `victory.exe`, the
+expects. Ports started directly (`larp.exe`, `vodka.exe`,
+`vodka-continued.exe` and other `vodka-*` builds, `victory.exe`, the
 Coroq and Kelvaroq engines, and `tequila.exe`) need the game: set the game folder in the App, and
 the App starts them as `run <game exe> --execute`. With a port launcher
 (`larp-launcher.exe`, `vodka-launcher.exe`), the App starts it as is.
