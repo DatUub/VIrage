@@ -1,13 +1,13 @@
 # PortWatch reports
 
-In VIrage-App update the mod and tracks, select **PortWatch Series X** or **PortWatch Series S**, then start the benchmark. Set the graphics **in the port** first. VIrage only reads them. Use 2/3 scaling (`Mode2o3`), motion blur off and frame generation off. Any upscaler is allowed.
+In VIrage-App update the mod and tracks, select **PortWatch Series X** or **PortWatch Series S**, then start the benchmark. Set the graphics **in the port** first. VIrage only reads them. Turn motion blur and frame generation off. Any upscaler is allowed. Set the actual render and output sizes below. The game can report native scaling even with an active port upscaler.
 
 | Board and preset key | Base reported by the game | Render | Output |
 |---|---|---|---|
 | `portwatch-series-x` | Series X | 2560×1440 | 3840×2160 |
 | `portwatch-series-s` | Series S | 1280×720 | 1920×1080 |
 
-Both presets select the shipped `virage-reference` track. Each of its seven passes runs twice in one session, first a prewarm and then one measurement. Allow about 50 minutes including prewarm. Keep the entire folder for verification. Upload **all JSON files**, preserving each pass folder so repeated filenames stay separate. Do not mix sessions.
+Both presets select the shipped `virage-reference` track. Each of its seven passes runs twice in one session, first a prewarm and then one measurement. The seven passes took about 24 minutes including prewarm on VODKA Continued 1.1.3. Timing varies by system. Keep the entire folder for verification. Upload **all JSON files**, preserving each pass folder so repeated filenames stay separate. Do not mix sessions.
 
 ## Launchers
 

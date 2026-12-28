@@ -841,14 +841,10 @@ pub fn snapshot_problems(s: &Snapshot, preset: Preset) -> Vec<String> {
     if s.render[0] == 0 || s.render[1] == 0 {
         r.push("render resolution unknown".to_owned());
     }
-    if let Some(required) = render_target {
-        if s.render != required {
-            r.push(format!("render {}x{}, expected {}x{}", s.render[0], s.render[1], required[0], required[1]));
-        }
-        // Mode2o3 is the title's 2/3 scale, independent of the port's upscaler.
-        if s.scaling_applied != 2 {
-            r.push("expected Mode2o3 scaling (2/3)".to_owned());
-        }
+    // A port can supply the requested render size while the title reports
+    // native scaling. Check the dimensions rather than inferring the ratio.
+    if let Some(required) = render_target && s.render != required {
+        r.push(format!("render {}x{}, expected {}x{}", s.render[0], s.render[1], required[0], required[1]));
     }
     if s.scaling_setting() != Some(s.scaling_applied) {
         r.push(format!(
@@ -1208,7 +1204,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn portwatch_requires_exact_sizes_profile_scale_and_honest_fg_status() {
+    fn portwatch_checks_both_sizes_and_fg_independently_of_the_scaling_preset() {
         for (preset, out, render, profile) in [
             (Preset::PortWatchSeriesX, [3840u32, 2160u32], [2560, 1440], SERIES_X_PROFILE),
             (Preset::PortWatchSeriesS, [1920, 1080], [1280, 720], SERIES_S_PROFILE),
@@ -1218,6 +1214,11 @@ pub(crate) mod tests {
             raw.output = out;
             raw.render = render;
             put(&mut raw.block, "video.resolutionFullscreen", &[out[0].to_le_bytes(), out[1].to_le_bytes()].concat());
+            let scaled = Snapshot::decode(&raw).unwrap();
+            assert!(snapshot_problems(&scaled, preset).is_empty());
+            // Both ports report Mode1o1 with the right sizes, including DLSS.
+            put(&mut raw.block, "advanced.scalingMode", &0u32.to_le_bytes());
+            raw.scaling_applied = 0;
             let s = Snapshot::decode(&raw).unwrap();
             let mut rec = SettingsRecord { start: Ok(s.clone()), end: Ok(s.clone()), prewarm: Some(prewarm_for(&s)) };
             let mut f = facts(preset);
@@ -1230,17 +1231,21 @@ pub(crate) mod tests {
             f.frame_generation = FrameGenCheck::measured(7200, 1, 3600);
             assert_eq!(rec.to_json(&f)["compliance"]["rated"], false);
             let mut other = s.clone();
-            other.render = [1920, 1080];
-            assert!(snapshot_problems(&other, preset).iter().any(|r| r.starts_with("render 1920x1080")));
+            other.render = [1920, 1088];
+            assert_eq!(snapshot_problems(&other, preset), [format!(
+                "render 1920x1088, expected {}x{}", render[0], render[1]
+            )]);
             assert!(snapshot_problems(&other, Preset::Standard1080).iter().all(|r| !r.starts_with("render ")));
             rec.end = Ok(other);
             assert_eq!(rec.to_json(&facts(preset))["compliance"]["rated"], false);
             let mut bad = s;
-            bad.scaling_applied = 0;
+            bad.scaling_applied = 2;
             bad.base_profile = 0;
             bad.output = [800, 600];
             let errors = snapshot_problems(&bad, preset).join(" ");
-            for what in ["expected Mode2o3", "base profile", "output"] { assert!(errors.contains(what)); }
+            for what in ["scaling mode Mode1o1 not applied", "base profile", "output"] {
+                assert!(errors.contains(what), "{errors}");
+            }
         }
     }
 

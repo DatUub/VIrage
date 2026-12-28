@@ -2841,9 +2841,10 @@ mod tests {
             let mut block = sample_block(title::PREFERRED_BASE);
             block[BASE_PROFILE_OFFSET..BASE_PROFILE_OFFSET + 4].copy_from_slice(&profile.to_le_bytes());
             put(&mut block, "video.resolutionFullscreen", &[output[0].to_le_bytes(), output[1].to_le_bytes()].concat());
+            put(&mut block, "advanced.scalingMode", &0u32.to_le_bytes());
             let snap = Snapshot::decode(&Raw {
                 block, output, render: render.unwrap(), pending_apply: false,
-                restart_pending: false, scaling_applied: 2,
+                restart_pending: false, scaling_applied: 0,
             }).unwrap();
             let routes = load_routes(&repo, &ctx.config).unwrap();
             assert_eq!(routes.len(), 7);

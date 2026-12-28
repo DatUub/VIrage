@@ -857,7 +857,7 @@ pub fn definitions_json() -> Value {
 
 pub(crate) fn definitions_for(portwatch: bool) -> Value {
     let rules = if portwatch {
-        "output and render sizes, 2/3 scaling, base profile, motion blur off, frame generation measured off or explicitly unverified"
+        "output and render sizes, base profile, motion blur off, frame generation measured off or explicitly unverified"
     } else {
         "output size, base profile, motion blur off, frame generation measured off"
     };

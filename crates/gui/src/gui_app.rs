@@ -1580,7 +1580,11 @@ impl CompanionApp {
                         .width(165.0)
                         .show_ui(ui, |ui| {
                             for pr in Preset::ALL {
-                                if ui.selectable_label(self.config.settings.preset == pr, pr.display_name()).clicked()                                {                                    self.config.settings.select_preset(pr);
+                                if ui
+                                    .selectable_label(self.config.settings.preset == pr, pr.display_name())
+                                    .clicked()
+                                {
+                                    self.config.settings.select_preset(pr);
                                     settings_changed = true;
                                 }
                             }
@@ -2644,7 +2648,11 @@ impl CompanionApp {
                                 .width(combo_w.min(240.0))
                                 .show_ui(ui, |ui| {
                                     for pr in Preset::ALL {
-                                        if ui.selectable_label(self.config.settings.preset == pr, pr.display_name()).clicked()                                        {                                            self.config.settings.select_preset(pr);
+                                        if ui
+                                            .selectable_label(self.config.settings.preset == pr, pr.display_name())
+                                            .clicked()
+                                        {
+                                            self.config.settings.select_preset(pr);
                                             changed = true;
                                         }
                                     }
@@ -5487,8 +5495,8 @@ fn portwatch_checklist(ui: &mut Ui, preset: Preset, p: &Palette) {
     ui.add_space(6.0);
     callout_frame(p, Tone::Accent).show(ui, |ui| {
         ui.label(RichText::new(format!("Set in your port before starting: {setup}")).strong());
-        ui.label("2/3 scaling · motion blur off · frame generation off. VIrage only checks these settings.");
-        ui.label("Reference track · 7 passes · 1 prewarm + 1 measured run each. Allow about 50 min. Update the mod and tracks first.");
+        ui.label("Any upscaler · motion blur off · frame generation off. VIrage checks the actual resolutions.");
+        ui.label("Reference track · 7 passes · 1 prewarm + 1 measured run each. About 24 min, depending on the system. Update the mod and tracks first.");
     });
 }
 
