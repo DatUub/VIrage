@@ -310,9 +310,9 @@ mod tests {
         let base = synthetic_title();
         // SAFETY: every global is committed; the called functions are `ret`
         // stubs, and a camera route with an untouched environment calls none.
-        let rt = init(unsafe { Title::new(base, false) }).expect("the only runtime of this test process");
+        let rt = init(unsafe { Title::new(base, false, false) }).expect("the only runtime of this test process");
         // SAFETY: as above, for the second (refused) runtime.
-        assert_eq!(init(unsafe { Title::new(base, false) }).err(), Some("runtime already initialized"));
+        assert_eq!(init(unsafe { Title::new(base, false, false) }).err(), Some("runtime already initialized"));
         let put = |rva: usize, v: u64| {
             // SAFETY: committed 8-byte global of the synthetic image.
             unsafe { ((base + rva) as *mut u64).write_volatile(v) }
