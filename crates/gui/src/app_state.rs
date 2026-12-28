@@ -225,6 +225,25 @@ pub fn sanitize_label(raw: &str) -> String {
 }
 
 impl RunSettings {
+    /// Keep a PortWatch track together in one launch. Each pass gets its own
+    /// warm-up, measured run and result directory.
+    pub fn apply_preset(&mut self) {
+        if self.preset.is_portwatch() {
+            self.route = virage_model::track::REFERENCE_PATH.to_owned();
+            self.measured_runs = 1;
+            self.prewarm_first = true;
+            self.run_mode = RunMode::SameSession;
+        }
+    }
+
+    pub fn select_preset(&mut self, next: Preset) {
+        if self.preset.is_portwatch() && !next.is_portwatch() {
+            self.route = Self::default().route;
+        }
+        self.preset = next;
+        self.apply_preset();
+    }
+
     /// Converts GUI settings into a validated [`Config`] ready for `to_ini()`.
     pub fn to_config(&self) -> Config {
         let defaults = Config::default();
@@ -237,7 +256,7 @@ impl RunSettings {
         } else {
             PathBuf::from(self.route.trim())
         };
-        Config {
+        let mut cfg = Config {
             hotkey_vk,
             hotkey_name,
             auto_start: false,
@@ -270,7 +289,9 @@ impl RunSettings {
             series_dir: None,
             first_run_index: 1,
             series_runs: None,
-        }
+        };
+        cfg.apply_portwatch();
+        cfg
     }
 
     pub fn to_json(&self) -> Value {
@@ -299,7 +320,7 @@ impl RunSettings {
                 .filter(|x| x.is_finite())
                 .map_or(fallback, |x| x.clamp(lo, hi))
         };
-        Self {
+        let mut settings = Self {
             route: v
                 .get("route")
                 .and_then(Value::as_str)
@@ -357,7 +378,9 @@ impl RunSettings {
                 .and_then(Value::as_str)
                 .and_then(RunMode::parse)
                 .unwrap_or(d.run_mode),
-        }
+        };
+        settings.apply_preset();
+        settings
     }
 }
 

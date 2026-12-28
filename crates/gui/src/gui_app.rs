@@ -1538,6 +1538,7 @@ impl CompanionApp {
                     ui.spacing_mut().item_spacing.y = 3.0;
                     ui.spacing_mut().interact_size.y = RUN_ROW_CONTROL_H;
                     label_row(ui, |ui| field_label(ui, p, "Route"));
+                    if self.config.settings.preset.is_portwatch() { ui.disable(); }
                     egui::ComboBox::from_id_salt("simple_route_select")
                         .selected_text(&self.config.settings.route)
                         .width(240.0)
@@ -1571,22 +1572,15 @@ impl CompanionApp {
                             ui,
                             p,
                             "Settings Seal Preset",
-                            "VIrage never modifies your in-game graphics settings. Selecting a preset only tells the verifier which reference settings to check for the comparability seal.",
+                            "VIrage never modifies your in-game graphics settings. PortWatch also selects the reference track, prewarm and run count.",
                         );
                     });
                     egui::ComboBox::from_id_salt("simple_preset_select")
-                        .selected_text(self.config.settings.preset.key())
+                        .selected_text(self.config.settings.preset.display_name())
                         .width(165.0)
                         .show_ui(ui, |ui| {
                             for pr in Preset::ALL {
-                                if ui
-                                    .selectable_value(
-                                        &mut self.config.settings.preset,
-                                        pr,
-                                        pr.key(),
-                                    )
-                                    .changed()
-                                {
+                                if ui.selectable_label(self.config.settings.preset == pr, pr.display_name()).clicked()                                {                                    self.config.settings.select_preset(pr);
                                     settings_changed = true;
                                 }
                             }
@@ -1601,6 +1595,7 @@ impl CompanionApp {
                         egui::Layout::left_to_right(egui::Align::Center),
                         |ui| {
                         ui.spacing_mut().item_spacing.x = 8.0;
+                        if self.config.settings.preset.is_portwatch() { ui.disable(); }
                         settings_changed |= ui
                             .add_sized(
                                 [48.0, RUN_ROW_CONTROL_H],
@@ -1622,6 +1617,7 @@ impl CompanionApp {
                 });
             });
 
+            portwatch_checklist(ui, self.config.settings.preset, p);
             if let Some(meta) = self
                 .route_meta
                 .iter()
@@ -2566,6 +2562,7 @@ impl CompanionApp {
                             field_label(ui, p, "Benchmark Route");
                             ui.vertical(|ui| {
                                 ui.spacing_mut().item_spacing.y = 5.0;
+                                if self.config.settings.preset.is_portwatch() { ui.disable(); }
                                 egui::ComboBox::from_id_salt("route_select")
                                     .selected_text(&self.config.settings.route)
                                     .width(combo_w)
@@ -2639,22 +2636,15 @@ impl CompanionApp {
                                     ui,
                                     p,
                                     "Settings Seal Preset",
-                                    "VIrage never changes your in-game graphics settings. Selecting a preset only tells the verifier which reference settings to check against when stamping the comparability seal.",
+                                    "VIrage never changes your in-game graphics settings. PortWatch also selects the reference track, prewarm and run count.",
                                 );
                             });
                             egui::ComboBox::from_id_salt("preset_select")
-                                .selected_text(self.config.settings.preset.key())
+                                .selected_text(self.config.settings.preset.display_name())
                                 .width(combo_w.min(240.0))
                                 .show_ui(ui, |ui| {
                                     for pr in Preset::ALL {
-                                        if ui
-                                            .selectable_value(
-                                                &mut self.config.settings.preset,
-                                                pr,
-                                                pr.key(),
-                                            )
-                                            .changed()
-                                        {
+                                        if ui.selectable_label(self.config.settings.preset == pr, pr.display_name()).clicked()                                        {                                            self.config.settings.select_preset(pr);
                                             changed = true;
                                         }
                                     }
@@ -2663,6 +2653,7 @@ impl CompanionApp {
 
                             field_label(ui, p, "Measured Runs");
                             ui.horizontal_wrapped(|ui| {
+                                if self.config.settings.preset.is_portwatch() { ui.disable(); }
                                 changed |= ui
                                     .add(
                                         egui::DragValue::new(&mut self.config.settings.measured_runs)
@@ -2788,11 +2779,12 @@ impl CompanionApp {
                         });
 
                     ui.add_space(10.0);
+                    portwatch_checklist(ui, self.config.settings.preset, p);
                     callout_frame(p, Tone::Neutral).show(ui, |ui| {
                         ui.set_min_width(ui.available_width());
                         ui.label(
                             RichText::new(
-                                "Read-only settings seal: VIrage never mutates in-game graphics settings; presets only verify comparability.",
+                                "Read-only settings seal: VIrage never mutates in-game graphics settings; the seal checks comparability.",
                             )
                             .font(font_regular(11.8))
                             .color(p.text_secondary),
@@ -2804,6 +2796,7 @@ impl CompanionApp {
 
         // LEFT CARD 2: Process Orchestration Mode (Selectable Option Cards)
         card_frame(p).show(ui, |ui| {
+                    if self.config.settings.preset.is_portwatch() { ui.disable(); }
                     section_header(
                         ui,
                         p,
@@ -5483,6 +5476,20 @@ pub fn run_gui() -> Result<(), String> {
         Box::new(|cc| Ok(Box::new(CompanionApp::new(cc)?))),
     )
     .map_err(|e| format!("GUI error: {e}"))
+}
+
+fn portwatch_checklist(ui: &mut Ui, preset: Preset, p: &Palette) {
+    let setup = match preset {
+        Preset::PortWatchSeriesX => "Series X · 2560×1440 render → 3840×2160 output",
+        Preset::PortWatchSeriesS => "Series S · 1280×720 render → 1920×1080 output",
+        _ => return,
+    };
+    ui.add_space(6.0);
+    callout_frame(p, Tone::Accent).show(ui, |ui| {
+        ui.label(RichText::new(format!("Set in your port before starting: {setup}")).strong());
+        ui.label("2/3 scaling · motion blur off · frame generation off. VIrage only checks these settings.");
+        ui.label("Reference track · 7 passes · 1 prewarm + 1 measured run each. Allow about 50 min. Update the mod and tracks first.");
+    });
 }
 
 /// Height of the Run Benchmark row's controls (dropdowns, number box), so

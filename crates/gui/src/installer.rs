@@ -335,6 +335,56 @@ pub fn list_ini_backups(mods_dir: &Path) -> Vec<PathBuf> {
     backups
 }
 
+// Keep the reference bytes identical to the release, even when installing
+// from the standalone App. Never overwrite another track with the same name.
+const REFERENCE_FILES: &[(&str, &[u8])] = &[
+    ("tracks/virage-reference.toml", include_bytes!("../../../tracks/virage-reference.toml")),
+    ("tracks/zones/abismo-key-road.toml", include_bytes!("../../../tracks/zones/abismo-key-road.toml")),
+    ("tracks/zones/vice-city-downtown-1.toml", include_bytes!("../../../tracks/zones/vice-city-downtown-1.toml")),
+    ("tracks/zones/atlantic-coast.toml", include_bytes!("../../../tracks/zones/atlantic-coast.toml")),
+    ("tracks/zones/port-gellhorn-road.toml", include_bytes!("../../../tracks/zones/port-gellhorn-road.toml")),
+    ("tracks/zones/jason-house.toml", include_bytes!("../../../tracks/zones/jason-house.toml")),
+    ("tracks/zones/fast-drive.toml", include_bytes!("../../../tracks/zones/fast-drive.toml")),
+];
+
+fn check_track_dirs(mods: &Path, game: Option<&Path>) -> Result<(), String> {
+    for subdir in ["tracks", "tracks/zones"] {
+        let path = mods.join(subdir);
+        check_target_safe(&path, game)?;
+        if let Ok(meta) = path.symlink_metadata() {
+            if !meta.is_dir() || !path_is_inside(&path, mods) {
+                return Err(format!("invalid track folder {subdir}"));
+            }
+            #[cfg(windows)]
+            if std::os::windows::fs::MetadataExt::file_attributes(&meta) & 0x400 != 0 {
+                return Err(format!("refused redirected track folder {subdir}"));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn track_matches(path: &Path, bytes: &[u8]) -> bool {
+    path.symlink_metadata().is_ok_and(|meta| meta.is_file() && meta.len() == bytes.len() as u64)
+        && std::fs::read(path).is_ok_and(|data| data == bytes)
+}
+
+fn install_tracks(mods: &Path, game: Option<&Path>, required: bool) -> Result<(), String> {
+    check_track_dirs(mods, game)?;
+    std::fs::create_dir_all(mods.join("tracks/zones")).map_err(|e| e.to_string())?;
+    for &(file, bytes) in REFERENCE_FILES {
+        let path = mods.join(file);
+        if path.is_symlink() || path.try_exists().map_err(|e| e.to_string())? {
+            if required && !track_matches(&path, bytes) {
+                return Err(format!("Custom track at {file}. Move it aside before installing the reference track."));
+            }
+        } else {
+            write_atomic_file(&path, bytes)?;
+        }
+    }
+    Ok(())
+}
+
 fn write_atomic_file(dst: &Path, bytes: &[u8]) -> Result<(), String> {
     let parent = dst
         .parent()
@@ -473,6 +523,7 @@ pub fn install_mod(
     std::fs::create_dir_all(&routes_dir)
         .map_err(|e| format!("cannot create {}: {e}", routes_dir.display()))?;
 
+    install_tracks(mods_dir, game_dir, config.preset.is_portwatch())?;
     let asi_path = mods_dir.join(ASI_NAME);
     write_atomic_file(&asi_path, &asi_bytes)?;
 
@@ -565,6 +616,13 @@ pub fn uninstall_mod(
     restore_backup: bool,
 ) -> Result<UninstallReport, String> {
     check_target_safe(mods_dir, game_dir)?;
+    check_track_dirs(mods_dir, game_dir)?;
+    for &(file, bytes) in REFERENCE_FILES {
+        let path = mods_dir.join(file);
+        if track_matches(&path, bytes) {
+            std::fs::remove_file(path).map_err(|e| e.to_string())?;
+        }
+    }
     let mut removed_asi = false;
     for name in [ASI_NAME, LEGACY_ASI_NAME] {
         let asi_path = mods_dir.join(name);
@@ -777,6 +835,15 @@ mod tests {
         .unwrap();
         assert_eq!(rep.asi_sha256, sha256_hex(b"FAKE-ASI-PAYLOAD"));
         assert_eq!(rep.routes_written, SHIPPED_ROUTES.len());
+        let reference = mods_dir.join(virage_model::track::REFERENCE_PATH);
+        let track = virage_model::track::resolve_track(&reference).unwrap();
+        assert_eq!(track.sha256, virage_model::track::REFERENCE_SHA256);
+        assert_eq!(track.passes.len(), 7);
+        std::fs::write(&reference, b"user edited track").unwrap();
+        install_tracks(&mods_dir, Some(&game_dir), false).unwrap();
+        assert!(install_tracks(&mods_dir, Some(&game_dir), true).is_err());
+        assert_eq!(std::fs::read(&reference).unwrap(), b"user edited track");
+        std::fs::write(&reference, REFERENCE_FILES[0].1).unwrap();
         let bak = rep
             .backup_path
             .expect("existing VIrage.ini must be backed up");
@@ -827,6 +894,7 @@ mod tests {
         let un = uninstall_mod(&mods_dir, Some(&game_dir), true).unwrap();
         assert!(un.removed_asi);
         assert_eq!(un.removed_routes, SHIPPED_ROUTES.len());
+        assert!(!reference.exists());
         assert_eq!(un.restored_backup.as_ref(), Some(&bak));
         assert_eq!(
             std::fs::read_to_string(mods_dir.join("VIrage.ini")).unwrap(),

@@ -852,6 +852,15 @@ pub fn measurement_json() -> Value {
 /// Plain-language definitions of every derived number (part of each run
 /// document, so a result can be interpreted without this source code).
 pub fn definitions_json() -> Value {
+    definitions_for(false)
+}
+
+pub(crate) fn definitions_for(portwatch: bool) -> Value {
+    let rules = if portwatch {
+        "output and render sizes, 2/3 scaling, base profile, motion blur off, frame generation measured off or explicitly unverified"
+    } else {
+        "output size, base profile, motion blur off, frame generation measured off"
+    };
     json!({
         "native_engine_fps": "Engine frames per second measured inside the title: one QPC sample per engine frame at camManager::CommitRenderedFrame. Frames inserted after the engine (driver, upscaler or port frame generation) are not counted. Same value as avg_fps.",
         "percentiles": "p50/p95/p99/p99_9_ms: nearest-rank percentile sorted[round((n-1)*p)] of the frame times sorted ascending; round() rounds halves away from zero.",
@@ -879,7 +888,7 @@ pub fn definitions_json() -> Value {
         "upscalers": "Upscaler runtimes loaded inside the title's own process, probed strictly by fixed known DLL names (DLSS/Streamline, FSR, XeSS) via GetModuleHandleW with no module enumeration and no foreign process access. A loaded runtime is not proof of use: titles and ports load some of them without using them (#99); the port's settings say which upscaler is in use. Shown next to the settings seal; null when not probed.",
         "snapshots": "Non-invasive post-run verification PNG snapshots captured after the measured window closes (never inside the measured frames and without hooking DXGI/D3D12) at fixed route poses, with SHA-256 hashes verified by VIrage-App verify. null when not recorded.",
         "frame_generation": format!("Present_Start events (IDs 42/55) of the Microsoft-Windows-DXGI ETW provider for this process only, counted in the measured QPC window on the busiest swap chain, divided by the title frames of the window (CSV rows). ratio >= {} = generated pictures (fg_detected), multiplier_est = round(ratio). No hook, no DXGI object of the title is touched. Needs a member of 'Performance Log Users' or an administrator; otherwise status = unavailable.", framegen::FG_RATIO_THRESHOLD),
-        "settings": "The title's settings, only read (never written), at the start and at the end of the measurement: the 117 members of the reflected graphics/advanced/video structures of the settings manager's current block, its base profile (Series S / Series X), the applied output size and scaling mode and the final render size. fingerprint = SHA-256 of 'benchflight.settings.v1\\n' + the canonical JSON of the base profile and every member except display calibration (HDR brightness, black level, gamma) and the adapter/monitor choice. seal: VALIDATED \u{b7} <PRESET> when the run meets config.preset (output size, base profile, motion blur off, frame generation measured off, a valid prewarm run with the same fingerprint, settings applied and unchanged during the run, a valid run); CUSTOM (NON-COMPLIANT: <reasons>) when it does not; CUSTOM / UNRANKED without a preset; NOT RATED (prewarm run) for the prewarm run.",
+        "settings": format!("The title's settings, only read (never written), at the start and at the end of the measurement: the 117 members of the reflected graphics/advanced/video structures of the settings manager's current block, its base profile (Series S / Series X), the applied output size and scaling mode and the final render size. fingerprint = SHA-256 of 'benchflight.settings.v1\\n' + the canonical JSON of the base profile and every member except display calibration (HDR brightness, black level, gamma) and the adapter/monitor choice. seal: VALIDATED \u{b7} <PRESET> when the run meets config.preset ({rules}, a valid prewarm run with the same fingerprint, settings applied and unchanged during the run, a valid run); CUSTOM (NON-COMPLIANT: <reasons>) when it does not; CUSTOM / UNRANKED without a preset; NOT RATED (prewarm run) for the prewarm run."),
         "background": background_definition(background::COLUMNS.len()),
     })
 }
@@ -1091,7 +1100,7 @@ impl RunReport {
             },
             "upscalers": self.upscalers.as_ref().map_or(Value::Null, UpscalerRecord::to_json),
             "snapshots": self.snapshots.as_ref().map_or(Value::Null, SnapshotsRecord::to_json),
-            "definitions": definitions_json(),
+            "definitions": definitions_for(config.preset.is_portwatch()),
             "notes": self.notes,
             "integrity": {
                 "mod_sha256": self.integrity.mod_sha256,

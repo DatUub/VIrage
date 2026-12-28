@@ -861,7 +861,9 @@ fn check_constants(v: &mut Verification, doc: &Value) {
         return;
     }
     let mut bad: Vec<&str> = Vec::new();
-    if !definitions_match(&doc["definitions"], &report::definitions_json(), doc) {
+    let portwatch = doc.pointer("/config/preset").and_then(Value::as_str)
+        .and_then(crate::settings::Preset::parse).is_some_and(crate::settings::Preset::is_portwatch);
+    if !definitions_match(&doc["definitions"], &report::definitions_for(portwatch), doc) {
         bad.push("definitions");
     }
     bad.extend([
