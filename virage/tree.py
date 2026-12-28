@@ -16,13 +16,21 @@ parent is a member and it was created after that parent and, if the parent has e
 before the runner saw it gone, so a process id that Windows gave again to an unrelated
 process never brings that process, or its children, in.
 
-Only process ids are used: no process name is read, stored or logged.
+The runner keeps a handle to each process of the tree until the end of the run: Windows
+then gives its id to no other process, and its exit code can be read after it ended, also
+when the runner did not start it.
+
+Only process ids are recorded, no process name. At the end of the run the folder of a
+program left running is compared with the port's (`ProcessTree.other_programs`), and
+neither stored nor logged.
 """
 
 import ctypes
+import os
 import threading
 import time
 from ctypes import wintypes
+from pathlib import Path
 
 TH32CS_SNAPPROCESS = 0x2
 TH32CS_SNAPMODULE = 0x8
@@ -33,6 +41,7 @@ JOB_OBJECT_BASIC_PROCESS_ID_LIST = 3
 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 SYNCHRONIZE = 0x00100000
 ERROR_BAD_LENGTH = 24
+WAIT_OBJECT_0 = 0
 
 
 class _ProcessEntry(ctypes.Structure):
@@ -80,6 +89,13 @@ def _kernel32():
     kernel32.GetSystemTimeAsFileTime.argtypes = (ctypes.POINTER(wintypes.FILETIME),)
     kernel32.TerminateProcess.argtypes = (wintypes.HANDLE, wintypes.UINT)
     kernel32.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+    kernel32.GetExitCodeProcess.argtypes = (wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD))
+    kernel32.QueryFullProcessImageNameW.argtypes = (
+        wintypes.HANDLE,
+        wintypes.DWORD,
+        wintypes.LPWSTR,
+        ctypes.POINTER(wintypes.DWORD),
+    )
     kernel32.CreateJobObjectW.restype = wintypes.HANDLE
     kernel32.CreateJobObjectW.argtypes = (ctypes.c_void_p, wintypes.LPCWSTR)
     kernel32.AssignProcessToJobObject.argtypes = (wintypes.HANDLE, wintypes.HANDLE)
@@ -116,6 +132,14 @@ def processes():
     return found
 
 
+def process_times(process):
+    """(created, ended) of the process behind a handle, in FILETIME ticks; None if unknown."""
+    times = [wintypes.FILETIME() for _ in range(4)]
+    if not _kernel32().GetProcessTimes(process, *(ctypes.byref(t) for t in times)):
+        return None, None
+    return _filetime(times[0]) or None, _filetime(times[1]) or None
+
+
 def creation_time(pid):
     """When process `pid` was created (FILETIME ticks), or None if it cannot be opened."""
     kernel32 = _kernel32()
@@ -123,12 +147,48 @@ def creation_time(pid):
     if not process:
         return None
     try:
-        times = [wintypes.FILETIME() for _ in range(4)]
-        if not kernel32.GetProcessTimes(process, *(ctypes.byref(t) for t in times)):
-            return None
-        return _filetime(times[0]) or None
+        return process_times(process)[0]
     finally:
         kernel32.CloseHandle(process)
+
+
+def open_process(pid, created):
+    """A handle to wait on process `pid` and read its exit code; None if Windows refuses, or
+    if the process created at `created` is gone and its id given to another."""
+    kernel32 = _kernel32()
+    process = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, False, pid)
+    if process and process_times(process)[0] != created:
+        kernel32.CloseHandle(process)
+        return None
+    return process or None
+
+
+def in_folder(process, folder):
+    """Whether the program of the process behind a handle lies in `folder` or below it."""
+    path = ctypes.create_unicode_buffer(32768)
+    size = wintypes.DWORD(len(path))
+    if not _kernel32().QueryFullProcessImageNameW(process, 0, path, ctypes.byref(size)):
+        return False
+    return Path(os.path.normcase(path.value)).is_relative_to(os.path.normcase(folder))
+
+
+def windowed_pids():
+    """The ids of the processes that have a visible window of their own."""
+    user32 = ctypes.WinDLL("user32")
+    found = set()
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def note(window, _):
+        if user32.IsWindowVisible(window):
+            pid = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(window, ctypes.byref(pid))
+            found.add(pid.value)
+        return True
+
+    user32.IsWindowVisible.argtypes = (wintypes.HWND,)
+    user32.GetWindowThreadProcessId.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.DWORD))
+    user32.EnumWindows(note, 0)
+    return found
 
 
 def now_filetime():
@@ -206,39 +266,55 @@ def job_pids(job, room=4096):
 
 
 class ProcessTree:
-    """The started process and its descendants; safe to use from several threads."""
+    """The started process and its descendants; safe to use from several threads. `folder`
+    is the port's own, to tell its programs from others it opened."""
 
-    def __init__(self, root_pid):
+    def __init__(self, root_pid, folder=None):
+        self.folder = folder
         # Right after the start: the process has rarely had time to start another.
         self.job = job_for(root_pid)
         self._lock = threading.Lock()
         self._started = time.monotonic()
         # pid -> member; an ended member stays (its id may still name it in counters).
-        self.members = {
-            root_pid: {
-                "pid": root_pid,
-                "parent": None,
-                "created": creation_time(root_pid),
-                "joined_s": 0.0,
-                "gone": None,
-            }
-        }
+        self.members = {}
         self.root = root_pid
-        self.refresh()
+        self._join(root_pid, None, creation_time(root_pid))
+        # What it started before the job held it is not in the job: look until a whole look
+        # finds nothing new. From then on, all they start is in the job.
+        while self.refresh(whole=True):
+            pass
+
+    def _join(self, pid, parent, created):
+        member = {
+            "pid": pid,
+            "parent": parent,
+            "created": created,
+            "joined_s": round(time.monotonic() - self._started, 3),
+            "gone": None,
+            "handle": open_process(pid, created) if created is not None else None,
+        }
+        self.members[pid] = member
+        return member
 
     def _unchanged(self, in_job):
         """Whether the job holds just the live members: no look at every process then,
         as this runs several times a second while the game is measured."""
-        live = {pid: m["created"] for pid, m in self.members.items() if m["gone"] is None}
-        return in_job == set(live) and all(
-            created is not None and creation_time(pid) == created for pid, created in live.items()
-        )
+        live = [m for m in self.members.values() if m["gone"] is None]
+        return in_job == {m["pid"] for m in live} and not any(map(self._gone, live))
 
-    def refresh(self):
-        """Takes in new descendants and notes ended members; returns the new members."""
+    @staticmethod
+    def _gone(member):
+        """Whether a member's process has ended, or its id now names another one."""
+        if member["handle"]:
+            return _kernel32().WaitForSingleObject(member["handle"], 0) == WAIT_OBJECT_0
+        return member["created"] is None or creation_time(member["pid"]) != member["created"]
+
+    def refresh(self, whole=False):
+        """Takes in new descendants and notes ended members; returns the new members.
+        `whole`: look at every process, also when the job holds just the known ones."""
         with self._lock:
             in_job = job_pids(self.job) if self.job else set()
-            if self.job and self._unchanged(in_job):
+            if self.job and not whole and self._unchanged(in_job):
                 return []
             listed = processes()
             now = now_filetime()
@@ -247,10 +323,7 @@ class ProcessTree:
                 if member["gone"] is not None:
                     continue
                 pid = member["pid"]
-                if pid not in alive or (
-                    member["created"] is not None
-                    and creation_time(pid) not in (None, member["created"])
-                ):
+                if pid not in alive or (member["created"] is not None and self._gone(member)):
                     member["gone"] = now
             joined = []
             changed = True
@@ -279,15 +352,7 @@ class ProcessTree:
                             # Started before its parent was in the job: what it starts from
                             # now on is in the job, however briefly it lives.
                             add_to_job(self.job, pid)
-                    member = {
-                        "pid": pid,
-                        "parent": parent,
-                        "created": created,
-                        "joined_s": round(time.monotonic() - self._started, 3),
-                        "gone": None,
-                    }
-                    self.members[pid] = member
-                    joined.append(member)
+                    joined.append(self._join(pid, parent, created))
                     changed = True
             return joined
 
@@ -313,31 +378,92 @@ class ProcessTree:
                 for m in sorted(self.members.values(), key=lambda m: m["joined_s"])
             ]
 
-    def terminate_rest(self, timeout_ms=10_000):
-        """Ends every member still running (after the root has been ended) and waits for
-        each to be gone; returns the ids it ended."""
-        self.refresh()
-        kernel32 = _kernel32()
+    def ended(self, member):
+        """Whether a member, as `live` gave it, has ended."""
+        return member["created"] is not None and self._gone(member)
+
+    def exit_code(self, member):
+        """The exit code of an ended member; None if Windows does not tell."""
+        code = wintypes.DWORD()
+        if member["handle"] and _kernel32().GetExitCodeProcess(
+            member["handle"], ctypes.byref(code)
+        ):
+            return code.value
+        return None
+
+    def last_exit_code(self):
+        """The exit code of the member that ended last; None if Windows does not tell."""
+        with self._lock:
+            members = [m for m in self.members.values() if m["handle"]]
+        if not members:
+            return None
+        return self.exit_code(max(members, key=lambda m: process_times(m["handle"])[1] or 0))
+
+    def other_programs(self, titles=()):
+        """The ids of the live members that are not the port's own, such as a browser it
+        opened a page in: a program with a visible window that lies outside the port's
+        folder and is neither the started process nor one of `titles` (the members that ran
+        the title), and all that such a program started."""
+        own = {self.root, *(title["pid"] for title in titles)}
+        windowed = windowed_pids()
+        with self._lock:
+            members = dict(self.members)
+        others = set()
+        # Oldest first: a program comes before what it starts.
+        for pid, member in sorted(members.items(), key=lambda m: m[1]["created"] or 0):
+            if pid in own or not member["handle"]:
+                continue
+            if self.folder and in_folder(member["handle"], self.folder):
+                continue
+            if pid in windowed or member["parent"] in others:
+                others.add(pid)
+        return {pid for pid in others if members[pid]["gone"] is None}
+
+    def terminate_rest(self, titles=(), timeout_ms=10_000):
+        """Ends every member still running (after the root has been ended), except other
+        programs (`other_programs`), and waits for each to be gone. Returns the ids it ended
+        and those it left running."""
         ended = []
-        for member in self.live():
-            if member["pid"] == self.root:
-                continue
-            process = kernel32.OpenProcess(
-                PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE,
-                False,
-                member["pid"],
-            )
-            if not process:
-                continue
-            try:
-                # Only the process that joined: its id may have been given to another since.
-                if creation_time(member["pid"]) != member["created"]:
-                    continue
-                if kernel32.TerminateProcess(process, 1):
+        # Again while there was something to end: it may have started another meanwhile.
+        for _ in range(10):
+            self.refresh()
+            others = self.other_programs(titles)
+            rest = [m for m in self.live() if m["pid"] != self.root and m["pid"] not in others]
+            if not rest:
+                break
+            for member in rest:
+                if self._terminate(member, timeout_ms):
                     ended.append(member["pid"])
-                # Also when it was already ending (a job closing with the root, say).
-                kernel32.WaitForSingleObject(process, timeout_ms)
-            finally:
-                kernel32.CloseHandle(process)
-        self.refresh()
-        return ended
+        return ended, sorted(others)
+
+    @staticmethod
+    def _terminate(member, timeout_ms):
+        """Ends a member and waits for it to be gone; False if it was ending already."""
+        kernel32 = _kernel32()
+        process = kernel32.OpenProcess(
+            PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE,
+            False,
+            member["pid"],
+        )
+        if not process:
+            return False
+        try:
+            # Only the process that joined: its id may have been given to another since.
+            if process_times(process)[0] != member["created"]:
+                return False
+            ended = bool(kernel32.TerminateProcess(process, 1))
+            # Also when it was already ending (a job closing with the root, say).
+            kernel32.WaitForSingleObject(process, timeout_ms)
+            return ended
+        finally:
+            kernel32.CloseHandle(process)
+
+    def close(self):
+        """Gives the job and the processes back to Windows; ends nothing."""
+        with self._lock:
+            handles = [self.job, *(m["handle"] for m in self.members.values())]
+            self.job = None
+            for member in self.members.values():
+                member["handle"] = None
+        for handle in filter(None, handles):
+            _kernel32().CloseHandle(handle)

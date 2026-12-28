@@ -48,34 +48,62 @@ def document(path, start, note, valid=True):
     path.write_text(json.dumps(data), encoding="utf-8")
 
 
+def start_engine(engine_mode):
+    """This script again, as an engine: a child of this process."""
+    engine = subprocess.Popen(
+        [sys.executable, __file__, *sys.argv[1:]],
+        env=dict(os.environ, FAKE_PORT_MODE=engine_mode),
+    )
+    note_engine(engine.pid)
+    return engine
+
+
+def note_engine(pid):
+    if "FAKE_PORT_CHILD_FILE" in os.environ:
+        with Path(os.environ["FAKE_PORT_CHILD_FILE"]).open("a", encoding="ascii") as file:
+            file.write(f"{pid}\n")
+
+
 if mode == "no_hook":
     wait_to_be_stopped()
+engine_mode = os.environ.get("FAKE_PORT_ENGINE", "loaded")
 if mode in {"launcher", "restart"}:
     # A launcher in front of the engine: the engine (this script again) runs as its
     # child, and the launcher ends with the engine's exit code. With `restart` the
     # first engine stops after pass 1 and a second one flies the track again.
-    children = Path(os.environ["FAKE_PORT_CHILD_FILE"])
-    modes = {"launcher": ["loaded"], "restart": ["one_pass", "loaded"]}[mode]
-    for engine_mode in modes:
-        engine = subprocess.Popen(
-            [sys.executable, __file__, *sys.argv[1:]],
-            env=dict(os.environ, FAKE_PORT_MODE=engine_mode),
-        )
-        with children.open("a", encoding="ascii") as file:
-            file.write(f"{engine.pid}\n")
-        code = engine.wait()
-    if os.environ.get("FAKE_PORT_LEFTOVER"):
+    for engine_mode in {"launcher": ["loaded"], "restart": ["one_pass", "loaded"]}[mode]:
+        code = start_engine(engine_mode).wait()
+    if leftover := os.environ.get("FAKE_PORT_LEFTOVER"):
         # A process of the port that outlives the game.
-        subprocess.Popen(
+        process = subprocess.Popen(
             [sys.executable, "-c", "import time; time.sleep(60)"],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
+        Path(leftover).write_text(str(process.pid), encoding="ascii")
     sys.exit(code)
+if mode == "launcher_ends":
+    # The launcher starts the engine and ends while the engine runs on.
+    start_engine(engine_mode)
+    sys.exit(0)
+if mode == "launcher_stays":
+    # The launcher's window stays open after the engine ended.
+    start_engine(engine_mode).wait()
+    wait_to_be_stopped()
+if mode == "starts_again":
+    # The engine itself is the started process: it starts again in a new one and ends.
+    note_engine(os.getpid())
+    time.sleep(0.5)  # let the runner see this process run the title
+    start_engine(engine_mode)
+    sys.exit(0)
 # What the VIrage DLL writes once it is in the game.
 # A port that loads the DLL from its list calls it at once; FAKE_PORT_CALLS=0 plays one
 # that does not, so the runner has to load the DLL into it.
 if os.environ.get("FAKE_PORT_CALLS") != "0":
+    (run / "virage-loaded.txt").write_text("mapped-title call\n", encoding="utf-8")
+elif os.environ.get("FAKE_PORT_LOADS_DLL"):
+    # This one holds a real virage.dll.
+    ctypes.WinDLL(os.environ["VICTORY_LOAD_DLLS"])
     (run / "virage-loaded.txt").write_text("mapped-title call\n", encoding="utf-8")
 elif "FAKE_PORT_CHILD_FILE" in os.environ:
     # The DLL flies only once the runner loaded it into this process.
@@ -114,9 +142,9 @@ names = [entry["name"] for entry in track.get("passes", [])] or ["route"]
 series = Path(os.environ["VIRAGE_SERIES_DIR"])
 start = time.perf_counter_ns()
 for index, name in enumerate(names, 1):
-    if mode == "loaded":
+    if mode.startswith("loaded"):
         time.sleep(0.5)  # let the runner sample the load during the pass
-    if mode == "crash" and index == 2:
+    if mode in {"crash", "loaded_crash"} and index == 2:
         sys.exit(7)
     if mode == "torn_crash" and index == 2:
         # The game dies while the DLL writes pass 2's document.
