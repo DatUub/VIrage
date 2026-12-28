@@ -430,6 +430,42 @@ fn strip_ansi(line: &str) -> String {
     out
 }
 
+/// Inspect only the just-finished series and its track passes. The DLL records
+/// capture status separately from verification. Only its log says why a PNG
+/// was skipped, so don't assume the game lost focus.
+fn screenshot_warning(series_dir: &Path) -> Option<String> {
+    let passes = std::fs::read_dir(series_dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| {
+            e.file_name().to_string_lossy().starts_with("pass_")
+                && e.file_type().is_ok_and(|t| t.is_dir())
+        })
+        .map(|e| e.path());
+    let mut requested = 0;
+    let mut incomplete = 0;
+    for dir in std::iter::once(series_dir.to_owned()).chain(passes) {
+        for (name, doc) in virage_model::folder::run_documents(&dir).0 {
+            if name == "prewarm.json"
+                || doc["is_warmup_run"] == true
+                || doc["snapshots"]["enabled"] != true
+            {
+                continue;
+            }
+            match doc["snapshots"]["status"].as_str() {
+                Some("ok") => {}
+                Some("partial" | "unavailable") => incomplete += 1,
+                _ => continue,
+            }
+            requested += 1;
+        }
+    }
+    (incomplete > 0).then(|| {
+        format!("Missing screenshots ({incomplete}/{requested} runs affected). Check VIrage.log for details.")
+    })
+}
+
 /// Live snapshot of an executing or finished multi-step run.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ExecutionSnapshot {
@@ -439,6 +475,7 @@ pub struct ExecutionSnapshot {
     pub current_step: usize,
     pub total_steps: usize,
     pub series_dir: PathBuf,
+    pub screenshot_warning: Option<String>,
     pub log: Vec<String>,
 }
 
@@ -461,6 +498,7 @@ impl SeriesRunner {
             current_step: 0,
             total_steps: total,
             series_dir: series_dir.clone(),
+            screenshot_warning: None,
             log: vec![format!(
                 "Starting {total} step(s) into {}",
                 series_dir.display()
@@ -645,7 +683,19 @@ impl SeriesRunner {
             }
 
             let cancelled = cancel_bg.load(Ordering::Relaxed);
+            let capture_requested = steps.iter().any(|step| {
+                step.env.iter().any(|(key, value)| key == "VIRAGE_SNAPSHOTS" && value == "true")
+            });
+            let warning = if capture_requested && !cancelled {
+                screenshot_warning(&series_dir)
+            } else {
+                None
+            };
+            if let Some(message) = &warning {
+                push_log(message.clone());
+            }
             if let Ok(mut s) = state_bg.lock() {
+                s.screenshot_warning = warning;
                 s.running = false;
                 s.cancelled = cancelled;
                 s.finished_ok = Some(all_ok && !cancelled);
@@ -748,6 +798,7 @@ mod tests {
             assert_eq!(steps.len(), 1);
             let config = apply_step_env(&steps[0]);
             assert_eq!(config.preset, preset);
+            assert!(config.proof_screenshots);
             assert_eq!(config.route, Path::new(virage_model::track::REFERENCE_PATH));
             assert_eq!((config.warmup_runs, config.measured_runs), (Some(1), 1));
             let gui = RunSettings::from_json(&settings.to_json());
@@ -891,7 +942,7 @@ mod tests {
             LaunchStep {
                 label: "step 2".into(),
                 program: prog.clone(),
-                args: ok_args,
+                args: ok_args.clone(),
                 working_dir: None,
                 env: vec![],
             },
@@ -900,6 +951,21 @@ mod tests {
         assert_eq!(snap.finished_ok, Some(true), "{:?}", snap.log);
         assert_eq!(snap.current_step, 2);
         assert!(!snap.running && !snap.cancelled);
+        assert!(snap.screenshot_warning.is_none());
+
+        // Missing screenshots must not turn a successful exit into a failure.
+        std::fs::write(dir.join("run_01.json"), r#"{"snapshots":{"enabled":true,"status":"unavailable"}}"#).unwrap();
+        let capture = LaunchStep {
+            label: "screenshot test".into(),
+            program: prog.clone(),
+            args: ok_args,
+            working_dir: None,
+            env: vec![("VIRAGE_SNAPSHOTS".into(), "true".into())],
+        };
+        let captured = SeriesRunner::start(vec![capture], dir.clone(), 0.0).join_for_test();
+        assert_eq!(captured.finished_ok, Some(true));
+        let warning = captured.screenshot_warning.unwrap();
+        assert!(warning.contains("1/1") && captured.log.contains(&warning));
 
         // Non-zero exit halts the remaining steps cleanly.
         let fail_steps = vec![
@@ -921,6 +987,7 @@ mod tests {
         let snap2 = SeriesRunner::start(fail_steps, dir.clone(), 0.0).join_for_test();
         assert_eq!(snap2.finished_ok, Some(false));
         assert_eq!(snap2.current_step, 1);
+        assert!(snap2.screenshot_warning.is_none());
 
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -972,6 +1039,30 @@ mod tests {
             std::fs::write(dir.join(f), body).unwrap();
         }
         dir
+    }
+
+    #[test]
+    fn screenshot_warning_counts_only_affected_measurements_in_this_track() {
+        let missing = r#"{"snapshots":{"enabled":true,"status":"unavailable"}}"#;
+        let dir = temp_game_dir("track-capture", &[("prewarm.json", missing)]);
+        let pass = dir.join("pass_01_city");
+        let next = dir.join("pass_02_road");
+        let unrelated = dir.join("older_series");
+        for folder in [&pass, &next, &unrelated] {
+            std::fs::create_dir(folder).unwrap();
+        }
+        let write = |dir: &Path, file: &str, body: &str| std::fs::write(dir.join(file), body).unwrap();
+        write(&unrelated, "run_01.json", missing);
+        write(&pass, "prewarm.json", missing);
+        write(&pass, "run_01.json", r#"{"snapshots":{"enabled":true,"status":"ok"}}"#);
+        write(&pass, "run_02.json", r#"{"snapshots":{"enabled":false,"status":"disabled"}}"#);
+        write(&pass, "run_03.json", r#"{"is_warmup_run":true,"snapshots":{"enabled":true,"status":"partial"}}"#);
+        write(&pass, "run_04.json", "{}");
+        assert_eq!(screenshot_warning(&dir), None);
+        write(&next, "run_01.json", missing);
+        write(&next, "run_02.json", r#"{"snapshots":{"enabled":true,"status":"partial"}}"#);
+        assert!(screenshot_warning(&dir).unwrap().contains("2/3"));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
