@@ -13,24 +13,24 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use eframe::egui::{
+    self, Color32, CornerRadius, CursorIcon, Frame, Margin, Pos2, Rect, RichText, Sense, Stroke,
+    Ui, Vec2,
+};
 use virage_model::config::{OverlayMode, local_absolute_dir};
 use virage_model::report::utc_iso8601;
 use virage_model::route::{FlightRoute, SHIPPED_ROUTES};
 use virage_model::settings::{self, Preset};
 use virage_sys::background::HostSampler;
-use eframe::egui::{
-    self, Color32, CornerRadius, CursorIcon, Frame, Margin, Pos2, Rect, RichText, Sense, Stroke,
-    Ui, Vec2,
-};
 
 use crate::app_state::{GuiConfig, PortProfile, RunMode, RunSettings};
 use crate::gui_theme::{
     Icon, Palette, Tone, apply_theme, build_app_icon, callout_frame, card_frame, console_frame,
     danger_button, empty_state, eyebrow_label, field_label, font_bold, font_mono, font_regular,
     font_semibold, hairline, help_tip, icon_button, install_system_fonts, kpi_tile, link_pill,
-    meter_bar, mini_icon_button, mode_toggle, nav_pill, paint_brand_emblem, paint_icon,
-    pill_badge, primary_button, progress_bar, secondary_button, section_header, status_dot,
-    step_badge, well_frame,
+    meter_bar, mini_icon_button, mode_toggle, nav_pill, paint_brand_emblem, paint_icon, pill_badge,
+    primary_button, progress_bar, secondary_button, section_header, status_dot, step_badge,
+    well_frame,
 };
 use crate::installer::{
     check_target_safe, find_source_asi, install_mod, list_ini_backups, restore_latest_ini_backup,
@@ -645,8 +645,7 @@ impl CompanionApp {
         };
         match verified_local_path(&out) {
             Ok(safe_out) => {
-                let slot: PendingResult<Result<ReportOutcome, String>> =
-                    Arc::new(Mutex::new(None));
+                let slot: PendingResult<Result<ReportOutcome, String>> = Arc::new(Mutex::new(None));
                 let slot_bg = Arc::clone(&slot);
                 thread::spawn(move || {
                     let res = generate_report_for_folders(&dirs, &safe_out);
@@ -1175,7 +1174,7 @@ impl CompanionApp {
                 (
                     pr.mods_dir.clone(),
                     pr.game_dir.clone(),
-                    !pr.port_exe.trim().is_empty(),
+                    crate::orchestrator::is_port_exe(&pr.port_exe),
                 )
             })
             .unwrap_or_default();
@@ -1351,7 +1350,13 @@ impl CompanionApp {
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
-                field_label(ui, p, "Read-Only Game Folder (Optional Guard)");
+                let game_needed =
+                    crate::orchestrator::is_title_runner(Path::new(prof.port_exe.trim()));
+                field_label(
+                    ui,
+                    p,
+                    if game_needed { "Game Folder (Required for This Port)" } else { "Read-Only Game Folder (Optional Guard)" },
+                );
                 help_tip(
                     ui,
                     p,
@@ -1364,7 +1369,7 @@ impl CompanionApp {
                     [avail_w, 28.0],
                     egui::TextEdit::singleline(&mut prof.game_dir)
                         .vertical_align(egui::Align::Center)
-                        .hint_text(r"Optional: protected game install directory (never written to)")
+                        .hint_text(game_folder_hint(&prof.port_exe))
                         .font(font_mono(12.0)),
                 )
                 .changed()
@@ -2064,8 +2069,8 @@ impl CompanionApp {
                     for idx in 0..self.config.profiles.len() {
                         let selected = idx == self.config.selected_profile;
                         let prof = &self.config.profiles[idx];
-                        let ready =
-                            !prof.port_exe.trim().is_empty() && !prof.mods_dir.trim().is_empty();
+                        let ready = crate::orchestrator::is_port_exe(&prof.port_exe)
+                            && !prof.mods_dir.trim().is_empty();
                         let exe_hint = Path::new(prof.port_exe.trim())
                             .file_name()
                             .and_then(|s| s.to_str())
@@ -2255,7 +2260,13 @@ impl CompanionApp {
                         );
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 6.0;
-                            field_label(ui, p, "Read-Only Game Folder (Safety Guard)");
+                            let game_needed =
+                                crate::orchestrator::is_title_runner(Path::new(prof.port_exe.trim()));
+                            field_label(
+                                ui,
+                                p,
+                                if game_needed { "Game Folder (Required for This Port)" } else { "Read-Only Game Folder (Safety Guard)" },
+                            );
                             help_tip(
                                 ui,
                                 p,
@@ -2268,7 +2279,7 @@ impl CompanionApp {
                                 [field_w, 30.0],
                                 egui::TextEdit::singleline(&mut prof.game_dir)
                                     .vertical_align(egui::Align::Center)
-                                    .hint_text(r"Optional: protected game install directory (never written to)")
+                                    .hint_text(game_folder_hint(&prof.port_exe))
                                     .font(font_mono(12.5)),
                             )
                             .changed()
@@ -5491,6 +5502,15 @@ fn label_row(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
     );
 }
 
+/// The game folder field's hint: required when the port starts the game itself.
+fn game_folder_hint(port_exe: &str) -> &'static str {
+    if crate::orchestrator::is_title_runner(Path::new(port_exe.trim())) {
+        r"Required: the game folder this port starts (never written to)"
+    } else {
+        r"Optional: protected game install directory (never written to)"
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -5594,9 +5614,6 @@ mod tests {
             ..GuiConfig::default()
         };
         let root_a = cfg.effective_results_root_for(Some(&cfg.profiles[0]));
-        assert_eq!(
-            root_a,
-            PathBuf::from(r"D:\Ports\A\mods\VIrage\results")
-        );
+        assert_eq!(root_a, PathBuf::from(r"D:\Ports\A\mods\VIrage\results"));
     }
 }

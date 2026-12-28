@@ -60,6 +60,95 @@ pub fn split_args(cmdline: &str) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
+/// Ports started as `<port> run <title exe> --execute`, like `virage.exe`
+/// starts them (`virage/record.py`, `build_port_command`). Their launchers
+/// (`larp-launcher.exe`, `vodka-launcher.exe`, `Coroq.exe`) are started as is.
+pub fn is_title_runner(program: &Path) -> bool {
+    // The name after the last `/` or `\`, so a Windows path is read the same
+    // on every host (`Path::file_stem` does not split at `\` on Linux).
+    let text = program.to_string_lossy();
+    let name = text
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or_default()
+        .to_lowercase();
+    let stem = name.strip_suffix(".exe").unwrap_or(&name);
+    matches!(
+        stem,
+        "larp" | "minixs" | "vodka" | "victory" | "coroq-engine" | "kelvaroq-engine" | "legend-fac" | "tequila"
+    ) || ["larp-", "larp_", "minixs-", "minixs_"]
+        .iter()
+        .any(|p| stem.starts_with(p) && !stem.contains("launcher"))
+}
+
+/// Whether `path` names an existing `.exe` file: the App shows "Ready" only
+/// then, not for a folder or any other file.
+pub fn is_port_exe(path: &str) -> bool {
+    let path = Path::new(path.trim());
+    path.is_file()
+        && path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("exe"))
+}
+
+/// The title executable in `game_dir`: the one `MicrosoftGame.Config` names,
+/// else the only `.exe` in the folder.
+pub fn find_title_exe(game_dir: &Path) -> Option<PathBuf> {
+    if let Ok(config) = std::fs::read_to_string(game_dir.join("MicrosoftGame.Config"))
+        && let Some(name) = config
+            .split("<Executable ")
+            .nth(1)
+            .and_then(|rest| rest.split("Name=\"").nth(1))
+            .and_then(|n| n.split('"').next())
+            .map(str::trim)
+            .filter(|n| !n.is_empty() && !n.contains(['/', '\\']) && !n.contains(".."))
+        && game_dir.join(name).is_file()
+    {
+        return Some(game_dir.join(name));
+    }
+    let mut exes = std::fs::read_dir(game_dir)
+        .ok()?
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| p.is_file() && p.extension().is_some_and(|x| x.eq_ignore_ascii_case("exe")));
+    let first = exes.next()?;
+    exes.next().is_none().then_some(first)
+}
+
+/// The port's arguments: the profile's extra arguments, with
+/// `run <title exe> --execute` in front for ports that need the title
+/// (unless the extra arguments already start with `run` or `play`).
+pub fn port_args(profile: &PortProfile, program: &Path) -> Result<Vec<String>, String> {
+    let extra = split_args(&profile.extra_args)?;
+    if !is_title_runner(program)
+        || matches!(extra.first().map(String::as_str), Some("run" | "play"))
+    {
+        return Ok(extra);
+    }
+    let game_dir = profile.game_dir.trim();
+    if game_dir.is_empty() {
+        return Err(format!(
+            "{} needs the game: set the game folder (it starts `run <game exe> --execute`)",
+            program
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        ));
+    }
+    let title = find_title_exe(Path::new(game_dir)).ok_or_else(|| {
+        format!(
+            "no game executable found in {game_dir}: put `run <game exe> --execute` in the extra arguments"
+        )
+    })?;
+    let mut args = vec![
+        "run".to_owned(),
+        title.to_string_lossy().into_owned(),
+        "--execute".to_owned(),
+    ];
+    args.extend(extra);
+    Ok(args)
+}
+
 /// Builds the ordered list of port launches for `profile` + `settings`,
 /// writing all runs into `series_dir`.
 ///
@@ -103,14 +192,17 @@ pub fn build_launch_plan(
                 .to_owned(),
         );
     }
-    let extra = split_args(&profile.extra_args)?;
     let program = PathBuf::from(profile.port_exe.trim());
+    let extra = port_args(profile, &program)?;
     let working_dir = program
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .map(Path::to_path_buf);
 
-    let effective_label = match (sanitize_label(&profile.label), sanitize_label(&settings.label)) {
+    let effective_label = match (
+        sanitize_label(&profile.label),
+        sanitize_label(&settings.label),
+    ) {
         (p, s) if p.is_empty() => s,
         (p, s) if s.is_empty() => p,
         (p, s) if p == s => p,
@@ -134,14 +226,27 @@ pub fn build_launch_plan(
             ("VIRAGE_EXIT".to_owned(), "1".to_owned()),
             ("VIRAGE_ROUTE".to_owned(), settings.route.trim().to_owned()),
             ("VIRAGE_PRESET".to_owned(), settings.preset.key().to_owned()),
-            ("VIRAGE_OVERLAY".to_owned(), settings.overlay.key().to_owned()),
+            (
+                "VIRAGE_OVERLAY".to_owned(),
+                settings.overlay.key().to_owned(),
+            ),
             (
                 "VIRAGE_SNAPSHOTS".to_owned(),
-                if settings.proof_screenshots { "true" } else { "false" }.to_owned(),
+                if settings.proof_screenshots {
+                    "true"
+                } else {
+                    "false"
+                }
+                .to_owned(),
             ),
             (
                 "VIRAGE_STRICT_SYS_PAUSE".to_owned(),
-                if settings.strict_sys_pause { "true" } else { "false" }.to_owned(),
+                if settings.strict_sys_pause {
+                    "true"
+                } else {
+                    "false"
+                }
+                .to_owned(),
             ),
             (
                 "VIRAGE_MAX_STREAMING_PAUSE_MS".to_owned(),
@@ -191,7 +296,12 @@ pub fn build_launch_plan(
         }
         RunMode::RestartAfterPrewarm => {
             if settings.prewarm_first {
-                steps.push(mk("Prewarm process (not measured, warms cache)".to_owned(), 0, 1, 1));
+                steps.push(mk(
+                    "Prewarm process (not measured, warms cache)".to_owned(),
+                    0,
+                    1,
+                    1,
+                ));
             }
             steps.push(mk(
                 format!("Measured session: {n} run(s) after restart"),
@@ -202,14 +312,102 @@ pub fn build_launch_plan(
         }
         RunMode::FreshProcessPerRun => {
             if settings.prewarm_first {
-                steps.push(mk("Prewarm process (not measured, warms cache)".to_owned(), 0, 1, 1));
+                steps.push(mk(
+                    "Prewarm process (not measured, warms cache)".to_owned(),
+                    0,
+                    1,
+                    1,
+                ));
             }
             for idx in 1..=n {
-                steps.push(mk(format!("Fresh process: measured run {idx} / {n}"), 1, 0, idx));
+                steps.push(mk(
+                    format!("Fresh process: measured run {idx} / {n}"),
+                    1,
+                    0,
+                    idx,
+                ));
             }
         }
     }
     Ok(steps)
+}
+
+/// `VIrage-App.log` next to the App, and in the series folder.
+fn log_file_paths(series_dir: &Path) -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    if let Some(dir) = std::env::current_exe()
+        .ok()
+        .and_then(|e| e.parent().map(Path::to_path_buf))
+    {
+        paths.push(dir.join("VIrage-App.log"));
+    }
+    paths.push(series_dir.join("VIrage-App.log"));
+    paths
+}
+
+/// Appends one timestamped line to each log file; a file that can't be
+/// written is skipped (the log stays on screen).
+fn append_log_line(paths: &[PathBuf], line: &str) {
+    use std::io::Write as _;
+    let unix_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+    let stamp = virage_model::report::utc_iso8601_ms(unix_ms);
+    for path in paths {
+        if path.parent().is_some_and(Path::is_dir)
+            && let Ok(mut f) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(path)
+        {
+            // No user name or other path in a file meant for bug reports.
+            let _ = writeln!(f, "[{stamp}] {}", virage_model::privacy::redact_paths(line));
+        }
+    }
+}
+
+/// Rewrites `path` with every local path redacted: the port's stderr lands in
+/// the series folder, which a user may share.
+fn redact_file(path: &Path) {
+    if let Ok(text) = std::fs::read_to_string(path)
+        && let std::borrow::Cow::Owned(clean) = virage_model::privacy::redact_paths(&text)
+    {
+        let _ = std::fs::write(path, clean);
+    }
+}
+
+/// The last `n` non-empty lines the port wrote to stderr, without colour codes.
+fn stderr_tail(path: &Path, n: usize) -> Vec<String> {
+    let Ok(bytes) = std::fs::read(path) else {
+        return Vec::new();
+    };
+    let text = String::from_utf8_lossy(&bytes);
+    let mut lines: Vec<String> = text
+        .lines()
+        .map(strip_ansi)
+        .map(|l| l.trim().to_owned())
+        .filter(|l| !l.is_empty())
+        .collect();
+    let start = lines.len().saturating_sub(n);
+    lines.drain(..start);
+    lines
+}
+
+fn strip_ansi(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut chars = line.chars();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' {
+            for d in chars.by_ref() {
+                if d.is_ascii_alphabetic() {
+                    break;
+                }
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// Live snapshot of an executing or finished multi-step run.
@@ -259,11 +457,22 @@ impl SeriesRunner {
         let pause = Duration::from_secs_f64(safe_pause_s);
 
         let join = thread::spawn(move || {
+            // The log also goes to `VIrage-App.log` next to the App and in the
+            // series folder, so a user can send it with a bug report (#164).
+            let log_files = log_file_paths(&series_dir);
             let push_log = |msg: String| {
+                append_log_line(&log_files, &msg);
                 if let Ok(mut s) = state_bg.lock() {
                     s.log.push(msg);
                 }
             };
+            append_log_line(
+                &log_files,
+                &format!(
+                    "==================== series {} ====================",
+                    series_dir.display()
+                ),
+            );
 
             if let Err(e) = std::fs::create_dir_all(&series_dir) {
                 push_log(format!("ERROR: cannot create series folder: {e}"));
@@ -283,14 +492,23 @@ impl SeriesRunner {
                 }
                 if let Ok(mut s) = state_bg.lock() {
                     s.current_step = idx + 1;
-                    s.log.push(format!("[{}/{total}] {}", idx + 1, step.label));
                 }
+                push_log(format!("[{}/{total}] {}", idx + 1, step.label));
 
+                let stderr_path = series_dir.join(format!("port-stderr-{}.log", idx + 1));
+                let stderr = std::fs::File::create(&stderr_path)
+                    .map(Stdio::from)
+                    .unwrap_or_else(|_| Stdio::null());
+                push_log(format!(
+                    "  {} {}",
+                    step.program.display(),
+                    step.args.join(" ")
+                ));
                 let mut cmd = Command::new(&step.program);
                 cmd.args(&step.args)
                     .stdin(Stdio::null())
                     .stdout(Stdio::null())
-                    .stderr(Stdio::null());
+                    .stderr(stderr);
                 if let Some(wd) = &step.working_dir {
                     cmd.current_dir(wd);
                 }
@@ -366,15 +584,21 @@ impl SeriesRunner {
                     }
                 };
 
+                redact_file(&stderr_path);
                 match exit_status {
                     Some(st) if st.success() => {
                         push_log("  completed (exit code 0).".to_owned());
                     }
                     Some(st) => {
+                        let code = st
+                            .code()
+                            .map_or_else(|| "unknown".to_owned(), |c| c.to_string());
                         push_log(format!(
-                            "  FAILED with exit code {:?}; stopping series.",
-                            st.code()
+                            "  FAILED: the port exited with code {code}; stopping series."
                         ));
+                        for line in stderr_tail(&stderr_path, 8) {
+                            push_log(format!("    port: {line}"));
+                        }
                         all_ok = false;
                         break;
                     }
@@ -385,7 +609,10 @@ impl SeriesRunner {
                 }
 
                 if idx + 1 < total && !pause.is_zero() {
-                    push_log(format!("  settling {:.1}s before next process...", pause.as_secs_f64()));
+                    push_log(format!(
+                        "  settling {:.1}s before next process...",
+                        pause.as_secs_f64()
+                    ));
                     let mut waited = Duration::ZERO;
                     while waited < pause && !cancel_bg.load(Ordering::Relaxed) {
                         let chunk = Duration::from_millis(100).min(pause - waited);
@@ -400,13 +627,15 @@ impl SeriesRunner {
                 s.running = false;
                 s.cancelled = cancelled;
                 s.finished_ok = Some(all_ok && !cancelled);
-                s.log.push(if cancelled {
+                let last = if cancelled {
                     "Series cancelled.".to_owned()
                 } else if all_ok {
                     "Series finished successfully.".to_owned()
                 } else {
                     "Series stopped with errors.".to_owned()
-                });
+                };
+                append_log_line(&log_files, &last);
+                s.log.push(last);
             }
         });
 
@@ -457,9 +686,9 @@ impl Drop for SeriesRunner {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashMap;
     use virage_model::config::{Config, OverlayMode, RunKind};
     use virage_model::settings::Preset;
-    use std::collections::HashMap;
 
     fn sample_profile() -> PortProfile {
         PortProfile {
@@ -478,7 +707,11 @@ mod tests {
         let mut cfg = Config::default();
         let mut warnings = Vec::new();
         cfg.apply_env(|k| map.get(k).cloned(), &mut warnings);
-        assert!(warnings.is_empty(), "step `{}` produced warnings: {warnings:?}", step.label);
+        assert!(
+            warnings.is_empty(),
+            "step `{}` produced warnings: {warnings:?}",
+            step.label
+        );
         cfg
     }
 
@@ -517,7 +750,10 @@ mod tests {
             "launch plan must emit VIRAGE_* variables: {:?}",
             steps[0].env
         );
-        assert_eq!(steps[0].args, vec!["--mode", "benchmark fast", "--no-intro"]);
+        assert_eq!(
+            steps[0].args,
+            vec!["--mode", "benchmark fast", "--no-intro"]
+        );
         let c0 = apply_step_env(&steps[0]);
         assert!(c0.auto_start && c0.exit_after_run && c0.proof_screenshots && c0.strict_sys_pause);
         assert_eq!(c0.max_streaming_pause_ms, 1250.0);
@@ -561,7 +797,11 @@ mod tests {
         assert_eq!(apply_step_env(&steps[0]).run_plan(), vec![RunKind::Prewarm]);
         assert_eq!(
             apply_step_env(&steps[1]).run_plan(),
-            vec![RunKind::Measured(1), RunKind::Measured(2), RunKind::Measured(3)]
+            vec![
+                RunKind::Measured(1),
+                RunKind::Measured(2),
+                RunKind::Measured(3)
+            ]
         );
 
         // 3. FreshProcessPerRun: Step 0 prewarm-only + 3 isolated single-run processes
@@ -662,12 +902,126 @@ mod tests {
     fn build_launch_plan_rejects_empty_absolute_and_escaping_routes() {
         let profile = sample_profile();
         let series = Path::new(r"D:\BenchResults\s1");
-        for bad_route in ["", "   ", r"C:\abs\route.flight", r"\\srv\share\r.flight", r"..\escape.flight"] {
-            let settings = RunSettings { route: bad_route.into(), ..RunSettings::default() };
+        for bad_route in [
+            "",
+            "   ",
+            r"C:\abs\route.flight",
+            r"\\srv\share\r.flight",
+            r"..\escape.flight",
+        ] {
+            let settings = RunSettings {
+                route: bad_route.into(),
+                ..RunSettings::default()
+            };
             assert!(
                 build_launch_plan(&profile, &settings, series).is_err(),
                 "expected invalid route '{bad_route}' to be rejected"
             );
         }
+    }
+
+    fn temp_game_dir(name: &str, files: &[(&str, &str)]) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("virage-gui-test-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for (f, body) in files {
+            std::fs::write(dir.join(f), body).unwrap();
+        }
+        dir
+    }
+
+    #[test]
+    fn title_runner_ports_get_run_title_execute() {
+        let dir = temp_game_dir(
+            "cfg",
+            &[
+                (
+                    "MicrosoftGame.Config",
+                    r#"<Game><ExecutableList><Executable Name="title.exe" Id="Game"/></ExecutableList></Game>"#,
+                ),
+                ("title.exe", ""),
+                ("other.exe", ""),
+            ],
+        );
+        let profile = PortProfile {
+            port_exe: r"D:\LMB\bin\larp.exe".into(),
+            game_dir: dir.to_string_lossy().into_owned(),
+            extra_args: "--console series-s".into(),
+            ..PortProfile::default()
+        };
+        let args = port_args(&profile, Path::new(&profile.port_exe)).unwrap();
+        assert_eq!(port_args(&profile, Path::new("Tequila.exe")).unwrap(), args);
+        assert_eq!(args[0], "run");
+        assert_eq!(PathBuf::from(&args[1]), dir.join("title.exe"));
+        assert_eq!(&args[2..], ["--execute", "--console", "series-s"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn single_exe_is_the_title_without_config() {
+        let dir = temp_game_dir("single", &[("only.exe", ""), ("a.dll", "")]);
+        assert_eq!(find_title_exe(&dir), Some(dir.join("only.exe")));
+        let two = temp_game_dir("two", &[("a.exe", ""), ("b.exe", "")]);
+        assert_eq!(find_title_exe(&two), None);
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&two);
+    }
+
+    #[test]
+    fn port_names_are_read_the_same_on_every_host() {
+        assert!(is_title_runner(Path::new(r"D:\LMB\bin\larp.exe")));
+        assert!(is_title_runner(Path::new("/opt/legend/Legend-FAC.exe")));
+        assert!(!is_title_runner(Path::new(r"D:\LMB\larp-launcher.exe")));
+    }
+
+    #[test]
+    fn only_an_existing_exe_is_a_port_exe() {
+        let dir = temp_game_dir("exe-check", &[("port.exe", ""), ("notes.txt", "")]);
+        assert!(is_port_exe(&dir.join("port.exe").to_string_lossy()));
+        assert!(!is_port_exe(&dir.to_string_lossy()));
+        assert!(!is_port_exe(&dir.join("notes.txt").to_string_lossy()));
+        assert!(!is_port_exe(""));
+    }
+
+    #[test]
+    fn launchers_and_explicit_commands_are_left_alone() {
+        let launcher = PortProfile {
+            port_exe: r"D:\LMB\larp-launcher.exe".into(),
+            extra_args: "--fast".into(),
+            ..PortProfile::default()
+        };
+        assert_eq!(
+            port_args(&launcher, Path::new(&launcher.port_exe)).unwrap(),
+            ["--fast"]
+        );
+        let explicit = PortProfile {
+            port_exe: r"D:\LMB\bin\larp.exe".into(),
+            extra_args: r#"play "D:\G\t.exe" --res 1080"#.into(),
+            ..PortProfile::default()
+        };
+        assert_eq!(
+            port_args(&explicit, Path::new(&explicit.port_exe)).unwrap()[0],
+            "play"
+        );
+        let no_game = PortProfile {
+            port_exe: r"D:\VODKA\vodka.exe".into(),
+            ..PortProfile::default()
+        };
+        assert!(
+            port_args(&no_game, Path::new(&no_game.port_exe))
+                .unwrap_err()
+                .contains("game folder")
+        );
+    }
+
+    #[test]
+    fn stderr_tail_strips_colour_and_keeps_last_lines() {
+        let dir = temp_game_dir(
+            "stderr",
+            &[("e.log", "one\n\u{1b}[31mERROR\u{1b}[0m two\n\nthree\n")],
+        );
+        assert_eq!(stderr_tail(&dir.join("e.log"), 2), ["ERROR two", "three"]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
