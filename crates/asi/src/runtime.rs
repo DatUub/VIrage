@@ -26,6 +26,8 @@ use crate::game::Title;
 use crate::hook::Regs;
 use crate::script::ScriptSide;
 
+mod trace;
+
 pub struct Runtime {
     pub title: Title,
     engine: Mutex<Engine>,
@@ -47,7 +49,7 @@ pub struct Runtime {
     /// Harness start-up skip (see [`crate::startup`]): [`STARTUP_OFF`],
     /// [`STARTUP_REQUESTED`] (the script hook works on it) or [`STARTUP_DONE`].
     startup: AtomicU8,
-    trace: Option<Mutex<crate::script_trace::Trace>>,
+    trace: Option<Mutex<trace::Trace>>,
     pub frame_calls: AtomicU64,
     pub script_calls: AtomicU64,
 }
@@ -103,7 +105,7 @@ impl Runtime {
             script_idle_work: AtomicBool::new(false),
             startup: AtomicU8::new(STARTUP_OFF),
             trace: (std::env::var("VIRAGE_TRACE_SCRIPTS").as_deref() == Ok("1"))
-                .then(|| Mutex::new(crate::script_trace::Trace::default())),
+                .then(|| Mutex::new(trace::Trace::default())),
             frame_calls: AtomicU64::new(0),
             script_calls: AtomicU64::new(0),
         }
@@ -194,10 +196,9 @@ impl Runtime {
     fn script_tick(&self) {
         let tick = self.script_calls.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
         let order = self.engine_guard().order();
-        let state = self.startup.load(Ordering::Acquire);
-        let startup = state == STARTUP_REQUESTED;
+        let startup = self.startup.load(Ordering::Acquire) == STARTUP_REQUESTED;
         // Only the unattended harness requests the verified start-up API.
-        let trace = self.trace.as_ref().filter(|_| state != STARTUP_OFF);
+        let trace = self.trace.as_ref().filter(|_| startup || self.startup_done());
         if order == Order::None && !startup && trace.is_none() && !self.script_idle_work.load(Ordering::Relaxed) {
             return;
         }

@@ -39,7 +39,6 @@ pub mod presents;
 mod privacy;
 pub mod runtime;
 pub mod script;
-mod script_trace;
 pub mod settings;
 pub mod snapshot;
 pub mod startup;
