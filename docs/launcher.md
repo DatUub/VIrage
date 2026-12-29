@@ -58,6 +58,8 @@ starts a run on every launch):
 | `BENCHMARK_METRICS_DIR` | Optional | Your own collector folder (see [Collector contract](collectors.md)); default `<series>/metrics` |
 | `BENCHMARK_PORT_MANIFEST` | Optional | Your `port.json` (see [Port settings](port-settings.md)) |
 
+See [PortWatch](portwatch.md) for the two reference presets and the rules for partial results after exit code 21.
+
 Other overrides exist (`VIRAGE_LABEL`, `VIRAGE_PRESET`, `VIRAGE_OVERLAY`, …):
 see `crates/model/src/config.rs`. The older `BENCHFLIGHT_*` names are still
 accepted as aliases for all of 1.x (with one warning line in the DLL log).

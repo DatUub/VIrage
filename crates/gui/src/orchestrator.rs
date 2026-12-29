@@ -159,6 +159,9 @@ pub fn build_launch_plan(
     settings: &RunSettings,
     series_dir: &Path,
 ) -> Result<Vec<LaunchStep>, String> {
+    let mut effective = settings.clone();
+    effective.apply_preset();
+    let settings = &effective;
     // Without a label of its own a profile goes by its name, so every run says
     // which port (build) it was made with.
     let named = PortProfile { label: profile.name.clone(), ..profile.clone() };
@@ -603,6 +606,12 @@ impl SeriesRunner {
                         push_log("  completed (exit code 0).".to_owned());
                     }
                     Some(st) => {
+                        if st.code() == Some(21) && step.env.iter().any(|(key, value)| {
+                            key == "VIRAGE_PRESET" && virage_model::settings::Preset::parse(value)
+                                .is_some_and(|p| p.is_portwatch())
+                        }) {
+                            push_log("  PortWatch: a pass failed (21). Check each pass folder. If only pass 7 failed, the first six can still qualify.".into());
+                        }
                         let code = st
                             .code()
                             .map_or_else(|| "unknown".to_owned(), |c| c.to_string());
@@ -726,6 +735,27 @@ mod tests {
             step.label
         );
         cfg
+    }
+
+    #[test]
+    fn portwatch_overrides_stale_profile_and_launches_exactly_once() {
+        for preset in [Preset::PortWatchSeriesX, Preset::PortWatchSeriesS] {
+            let settings = RunSettings {
+                preset, measured_runs: 8, prewarm_first: false,
+                run_mode: RunMode::FreshProcessPerRun, ..RunSettings::default()
+            };
+            let steps = build_launch_plan(&sample_profile(), &settings, Path::new(r"D:\BenchResults\pw")).unwrap();
+            assert_eq!(steps.len(), 1);
+            let config = apply_step_env(&steps[0]);
+            assert_eq!(config.preset, preset);
+            assert_eq!(config.route, Path::new(virage_model::track::REFERENCE_PATH));
+            assert_eq!((config.warmup_runs, config.measured_runs), (Some(1), 1));
+            let gui = RunSettings::from_json(&settings.to_json());
+            assert_eq!(gui.run_mode, RunMode::SameSession);
+            assert_eq!(gui.to_config().route, config.route);
+            assert_eq!(gui.measured_runs, 1);
+            assert!(gui.prewarm_first);
+        }
     }
 
     #[test]

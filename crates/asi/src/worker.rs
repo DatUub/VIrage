@@ -279,6 +279,9 @@ pub fn load_routes(root: &Path, config: &Config) -> Result<Vec<LoadedRoute>, Str
     let track = virage_model::track::resolve_track(&path)
         .map_err(|e| format!("track {shown}: {}", virage_model::privacy::redact_paths(&e)))?;
     let count = track.passes.len();
+    if config.preset.is_portwatch() && (count != 7 || track.sha256 != virage_model::track::REFERENCE_SHA256) {
+        return Err("PortWatch requires the original virage-reference track and all six zone files. Reinstall the shipped tracks.".into());
+    }
     let mut out = Vec::with_capacity(count);
     let mut refused = Vec::new();
     for (i, pass) in track.passes.iter().enumerate() {
@@ -2693,7 +2696,11 @@ mod tests {
             assert!(p.spline.is_some());
         }
         c.route = PathBuf::from(r"tracks\virage-reference.toml");
+        c.preset = Preset::PortWatchSeriesX;
         let reference = load_routes(&repo, &c).unwrap();
+        assert_eq!(reference.len(), 7);
+        c.route = PathBuf::from("tracks/atlantic-day-night.toml");
+        assert!(load_routes(&repo, &c).is_err());
         assert!(reference.iter().any(|p| !p.route.camera_path.is_empty()), "recorded paths load");
     }
 
@@ -2811,6 +2818,95 @@ mod tests {
         let c = Config::parse("time_of_day = 21:30\nweather = keep\ndisable_dof = false\n", &mut w);
         let e = effective_env(&c, &route);
         assert_eq!((e.time, e.weather, e.disable_dof), (Some((21, 30)), None, false));
+    }
+
+    /// Exercises the real writer and shipped routes without a game. Optional
+    /// export is only to a fresh folder, never into a tester's results.
+    #[test]
+    fn portwatch_offline_samples() {
+        use crate::settings::tests::{put, sample_block};
+        use virage_model::settings::{BASE_PROFILE_OFFSET, Raw};
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let export = std::env::var_os("VIRAGE_WRITE_PORTWATCH_SAMPLES").is_some();
+        let root = if export {
+            let path = repo.join("local/portwatch-samples");
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::create_dir(&path).expect("use a fresh local/portwatch-samples folder");
+            path
+        } else {
+            temp_dir("portwatch")
+        };
+        for preset in [Preset::PortWatchSeriesX, Preset::PortWatchSeriesS] {
+            let mut ctx = context(&root, Config::default());
+            let mut warnings = Vec::new();
+            ctx.config.apply_env(|key| match key {
+                "VIRAGE_PRESET" => Some(preset.key().to_owned()),
+                "VIRAGE_RUNS" => Some("3".to_owned()),
+                "VIRAGE_WARMUP_RUNS" => Some("0".to_owned()),
+                _ => None,
+            }, &mut warnings);
+            assert!(warnings.is_empty(), "{warnings:?}");
+            let (output, profile, render) = preset.target().unwrap();
+            let mut block = sample_block(title::PREFERRED_BASE);
+            block[BASE_PROFILE_OFFSET..BASE_PROFILE_OFFSET + 4].copy_from_slice(&profile.to_le_bytes());
+            put(&mut block, "video.resolutionFullscreen", &[output[0].to_le_bytes(), output[1].to_le_bytes()].concat());
+            put(&mut block, "advanced.scalingMode", &0u32.to_le_bytes());
+            let rt = if preset == Preset::PortWatchSeriesX { 3u32 } else { 0 };
+            put(&mut block, "advanced.rtDirectionalShadows", &rt.to_le_bytes());
+            put(&mut block, "advanced.rtLocalShadows", &rt.to_le_bytes());
+            let snap = Snapshot::decode(&Raw {
+                block, output, render: render.unwrap(), pending_apply: false,
+                restart_pending: false, scaling_applied: 0,
+            }).unwrap();
+            let routes = load_routes(&repo, &ctx.config).unwrap();
+            assert_eq!(routes.len(), 7);
+            for (index, route) in routes.into_iter().enumerate() {
+                let name = format!("pass_{:02}_{}", index + 1, route.route.name);
+                let dir = root.join(preset.key()).join(&name);
+                std::fs::create_dir_all(&dir).unwrap();
+                ctx.env = effective_env(&ctx.config, &route.route);
+                ctx.notes = vec!["SYNTHETIC OFFLINE TEST. Never submit to a leaderboard.".into(), route.note.clone().unwrap()];
+                ctx.route = route;
+                std::fs::write(dir.join(&ctx.route.file_name), &ctx.route.bytes).unwrap();
+                let mut docs = Vec::new();
+                let mut prewarm = None;
+                for (i, kind) in ctx.config.run_plan().into_iter().enumerate() {
+                    let mut sim = Sim::new();
+                    let mut p = ctx.plan(kind);
+                    p.snapshot_times_s.clear();
+                    sim.engine.start(p).unwrap();
+                    for n in 0..60_000 {
+                        sim.frame(16.0 + (n % 7) as f64 * 0.1 + i as f64 + index as f64 * 0.05, 0, false, 1);
+                        if sim.engine.phase() == Phase::Done {
+                            break;
+                        }
+                    }
+                    let result = sim.engine.take_result().unwrap();
+                    assert!(result.valid(), "{name} {:?}", result.invalid_reason);
+                    let frames = result.frames.len() as u64;
+                    let extras = Extras {
+                        frame_generation: FrameGenCheck::measured(frames, 1, frames),
+                        settings: SettingsRecord { start: Ok(snap.clone()), end: Ok(snap.clone()), prewarm: prewarm.clone() },
+                        first_flight_in_process: kind == RunKind::Prewarm,
+                        ..Extras::default()
+                    };
+                    let (file, doc) = ctx.write_run(&dir, &result, extras, &format!("SYNTHETIC_{name}"), &now_utc()).unwrap();
+                    if kind == RunKind::Prewarm {
+                        prewarm = prewarm_ref(&ctx, &file, &doc, PrewarmRef::THIS_SESSION);
+                    } else {
+                        assert_eq!(doc["settings"]["compliance"]["rated"], true, "{}", doc["settings"]["seal"]);
+                    }
+                    docs.push((file, doc));
+                }
+                assert_eq!(docs.len(), 2);
+                write_series(&dir, &docs, 1, vec!["Synthetic offline fixture".into()]).unwrap();
+                let check = write_report(&dir, &docs, &name, &ctx.route.file_name).unwrap();
+                assert!(check.all_passed(), "{name} {check:?}");
+            }
+        }
+        if !export {
+            std::fs::remove_dir_all(&root).unwrap();
+        }
     }
 
     /// The whole offline chain: simulated title -> engine -> CSV/JSON/TXT

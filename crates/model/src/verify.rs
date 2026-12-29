@@ -834,6 +834,16 @@ fn definitions_match(stored: &Value, want: &Value, doc: &Value) -> bool {
     // `None`: no background load at all, so any version may have written it.
     let columns = doc.pointer("/background/columns").and_then(Value::as_array).map(Vec::len);
     let same = |k: &String, text: &Value| {
+        // Preserve exact earlier PortWatch descriptions. check_settings
+        // still recomputes every seal using both RT shadow requirements.
+        if k == "settings" && w.get(k) != Some(text) {
+            let Some(current) = w.get(k).and_then(Value::as_str) else { return false };
+            let previous = current.replace(report::PORTWATCH_RT_RULE, "");
+            return previous.contains("output and render sizes, base profile")
+                && (*text == previous
+                    || (*text == previous.replace("render sizes, base profile", "render sizes, 2/3 scaling, base profile")
+                        && ["start", "end"].iter().all(|edge| doc["settings"][edge]["applied"]["scaling_mode"] == "Mode2o3")));
+        }
         if k != "background" {
             return w.get(k) == Some(text);
         }
@@ -861,7 +871,9 @@ fn check_constants(v: &mut Verification, doc: &Value) {
         return;
     }
     let mut bad: Vec<&str> = Vec::new();
-    if !definitions_match(&doc["definitions"], &report::definitions_json(), doc) {
+    let portwatch = doc.pointer("/config/preset").and_then(Value::as_str)
+        .and_then(crate::settings::Preset::parse).is_some_and(crate::settings::Preset::is_portwatch);
+    if !definitions_match(&doc["definitions"], &report::definitions_for(portwatch), doc) {
         bad.push("definitions");
     }
     bad.extend([
@@ -2265,6 +2277,26 @@ pub(crate) mod tests {
             none["definitions"]["background"] = json!("some load");
             assert!(!definitions_match(&none["definitions"], &want, &none));
         }
+    }
+
+    #[test]
+    fn original_portwatch_definition_only_matches_its_original_scale() {
+        let want = report::definitions_for(true);
+        let mut old = want.clone();
+        let previous = want["settings"].as_str().unwrap()
+            .replace(report::PORTWATCH_RT_RULE, "");
+        assert_ne!(previous, want["settings"]);
+        old["settings"] = json!(previous.replace("render sizes, base profile", "render sizes, 2/3 scaling, base profile"));
+        let mut doc = json!({"settings": {
+            "start": {"applied": {"scaling_mode": "Mode2o3"}},
+            "end": {"applied": {"scaling_mode": "Mode2o3"}}
+        }});
+        assert!(definitions_match(&old, &want, &doc));
+        doc["settings"]["start"]["applied"]["scaling_mode"] = json!("Mode1o1");
+        assert!(!definitions_match(&old, &want, &doc));
+        old["settings"] = json!(previous);
+        assert!(definitions_match(&old, &want, &doc));
+        assert!(definitions_match(&want, &want, &doc));
     }
 
     #[test]

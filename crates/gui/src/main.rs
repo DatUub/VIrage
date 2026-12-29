@@ -696,11 +696,49 @@ pub(crate) fn verify_folder(dir: &Path, a: &VerifyArgs) -> Result<(String, bool)
     Ok((text, ok))
 }
 
+/// A launcher can supply a parent folder for a track. Verify each pass
+/// separately, keeping diagnostics for the others if one is incomplete.
+fn verify_track_or_series(dir: &Path, a: &VerifyArgs) -> Result<(String, bool), UsageError> {
+    let mut passes = Vec::new();
+    for entry in std::fs::read_dir(dir).map_err(|e| UsageError(e.to_string()))? {
+        let entry = entry.map_err(|e| UsageError(e.to_string()))?;
+        let path = entry.path();
+        if folder::run_number(&name_of(&path)).is_some() || name_of(&path) == "series_summary.json" {
+            return verify_folder(dir, a);
+        }
+        if entry.file_type().is_ok_and(|kind| kind.is_dir())
+            && name_of(&path).starts_with("pass_")
+        {
+            passes.push(path);
+        }
+    }
+    if passes.is_empty() {
+        return verify_folder(dir, a);
+    }
+    passes.sort();
+    let mut log = String::new();
+    let mut passed = true;
+    for pass in passes {
+        log += &format!("### {}\n", name_of(&pass));
+        match verify_folder(&pass, a) {
+            Ok((text, ok)) => {
+                log += &text;
+                passed &= ok;
+            }
+            Err(e) => {
+                log += &format!("[FAIL] {}\n", e.0);
+                passed = false;
+            }
+        }
+    }
+    Ok((log, passed))
+}
+
 fn verify_paths(a: &VerifyArgs) -> Result<(String, bool), UsageError> {
     let (mut text, mut ok) = (String::new(), true);
     for p in &a.paths {
         let (t, passed) = if p.is_dir() {
-            verify_folder(p, a)?
+            verify_track_or_series(p, a)?
         } else if name_of(p) == "series_summary.json" {
             verify_folder(p.parent().unwrap_or(Path::new(".")), a)?
         } else {
@@ -1048,6 +1086,20 @@ pub(crate) mod tests {
             )),
             "{ini}"
         );
+    }
+
+    #[test]
+    fn track_root_verifies_passes_independently() {
+        let root = temp_dir("track_verify");
+        let p = root.join("pass_01_city");
+        std::fs::create_dir(&p).unwrap();
+        write_series(&p, 60.0);
+        let args = VerifyArgs { paths: vec![root.clone()], ..Default::default() };
+        assert!(verify_paths(&args).unwrap().1);
+        std::fs::create_dir(root.join("pass_02_empty")).unwrap();
+        let (log, ok) = verify_paths(&args).unwrap();
+        assert!(!ok && log.contains("pass_01_city") && log.contains("pass_02_empty"));
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]

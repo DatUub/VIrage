@@ -454,7 +454,7 @@ pub(crate) mod tests {
                 clock: Cell::new((21, 47, 13)),
                 script_paused: Cell::new(0),
                 time_changed: Cell::new(0),
-                types: ["extrasunny", "am_clear", "clouds", "rain", "am_fog"]
+                types: ["extrasunny", "am_clear", "clouds", "rain", "am_fog", "sunny"]
                     .iter()
                     .map(|n| joaat_lower(n))
                     .collect(),
