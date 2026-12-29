@@ -138,6 +138,7 @@ impl CompanionApp {
             {
                 continue;
             }
+            if base.valid_docs[0].1["native_mode"] != r.valid_docs[0].1["native_mode"] {continue;}
             if a.upscaler != b.upscaler || a.upscaler.contains(" / ") {
                 continue;
             }

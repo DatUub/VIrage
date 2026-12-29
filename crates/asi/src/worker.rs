@@ -598,6 +598,8 @@ impl Context {
             // The whole series' measured runs, also when the runner flies
             // them in several processes.
             runs_planned: self.config.series_runs.unwrap_or(self.config.measured_runs),
+            native_mode: std::env::var("VIRAGE_NATIVE_MODE").ok()
+                .filter(|s|matches!(s.as_str(),"native_hustler"|"native_clancy"|"native_local")),
             series_id: series_id.to_owned(),
             started_utc: started_utc.to_owned(),
             label: self.config.label.clone(),

@@ -84,3 +84,10 @@ or `--load-dlls-env`) loads it even earlier. With a very fast port and
 
 See [Diagnose a flyover freeze](development.md#diagnose-a-flyover-freeze).
 
+
+## Native profile fails at launch
+
+Check that the selected .exe is the built program. Remove run, play and --execute from
+the extra arguments. Check the read-only game folder for the selected mode and choose
+a separate mods directory. The profile does not build the executable or change global
+environment variables. A complete flight and clean exit on each port still need validation.

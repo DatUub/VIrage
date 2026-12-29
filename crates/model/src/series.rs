@@ -503,6 +503,8 @@ pub fn series_summary(runs: &[(String, Value)], runs_planned: u32, notes: Vec<St
         "notes": notes,
         "integrity": { "runs": hashes, "summary_sha256": "" },
     });
+    let modes:std::collections::BTreeSet<_>=valid.iter().map(|d|d["native_mode"].as_str().unwrap_or("standard_or_unknown")).collect();
+    if modes.iter().any(|mode|*mode!="standard_or_unknown"){doc["native_modes"]=json!(modes);}
     // Keep old summaries reproducible. Older captures gain diagnostics when rendered.
     let caps:std::collections::BTreeSet<_>=valid.iter().filter(|d| d.get("suspected_fps_cap").is_some()).filter_map(|d|crate::report::suspected_cap(d)).collect();
     if !caps.is_empty() {
@@ -690,6 +692,8 @@ pub fn compare_sides(a: &Value, b: &Value, names: (&str, &str)) -> Value {
     let intro_b = intro_list(b);
     let capped = |sum:&Value| sum["suspected_fps_caps"].as_array().is_some_and(|c|!c.is_empty());
     let mut comparability_issues = Vec::new();
+    let mode_mismatch=a["native_modes"]!=b["native_modes"] || a["native_modes"].as_array().is_some_and(|v|v.len()>1);
+    if mode_mismatch {comparability_issues.push("different_native_modes".into());}
     if capped(a) || capped(b) {comparability_issues.push("possible_fps_limit".to_owned());}
     if route_mismatch {
         comparability_issues.push("different_route".to_owned());
@@ -764,6 +768,7 @@ pub fn compare_sides(a: &Value, b: &Value, names: (&str, &str)) -> Value {
     for (side,sum) in [(names.0,a),(names.1,b)] {
         if capped(sum) { notes.push(format!("{side}: possible FPS limit. This comparison may be measuring the limit.")); }
     }
+    if mode_mismatch {notes.push("Different native modes or an unrecorded launch mode. Check the original profiles.".into());}
     if !has_enough {
         notes.push(format!(
             "no verdict: {} has {} and {} has {} valid run(s); the noise between runs needs at least {MIN_RUNS_FOR_VERDICT} per side",

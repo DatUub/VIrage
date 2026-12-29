@@ -339,6 +339,9 @@ pub fn compare_selected_settings(rows: &[SeriesRow]) -> Option<ComparisonPreview
             }
         }
     }
+    if checked.iter().flat_map(|r|r.valid_docs.iter().map(|(_,d)|d["native_mode"].as_str().unwrap_or("standard or unknown"))).collect::<BTreeSet<_>>().len()>1 {
+        warnings.push("Different native launch modes or an unrecorded mode. Check each build.".into());
+    }
     if routes.len() > 1 {
         warnings.push(format!(
             "Different routes selected: {}",
