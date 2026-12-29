@@ -144,12 +144,21 @@ With `--mods-dir`, the runner never touches the files already in the folder. It 
 
 When `virage.dll` is not in the game 90 s after launch (it writes `virage-loaded.txt` in the run folder as soon as it loads), the run stops with failure `hook_not_loaded` (code 20).
 
+For example, with Darner:
+
 ~~~powershell
+$env:DARNER_MODS_DIR = "$env:LOCALAPPDATA\darner\mods"
+$env:DARNER_DEPTH_OF_FIELD = 'off'
 uv run --locked python record.py --track virage-reference `
-    --executable 'D:\darner\darner.exe' `
+    --executable 'D:\darner\native\darner.exe' `
     --game 'D:\Game\game_scarlett_master.exe' `
+    --env-prefix DARNER_ `
     --mods-dir "$env:LOCALAPPDATA\darner\mods"
 ~~~
+
+- Pass `native\darner.exe`, not the `darner.exe` you downloaded: that one only builds the port in its `native` folder, starts it and closes.
+- Start Darner once by hand first, and let it finish building its shaders.
+- `DARNER_DEPTH_OF_FIELD` is only needed up to Darner v2026.12.27.01, which turns depth of field back on during a flight and can blur the picture.
 
 The runner waits for two background-load samples below the limits. A breach during capture marks the run `contaminated`. Defaults are 15% total CPU and 20% for the busiest GPU engine outside Victory. Once the port uses a GPU, only that GPU's engines count: on a laptop whose screen hangs off another GPU (NVIDIA Optimus, MSHybrid and similar), the compositor copying the game's frames to the display GPU is load the game itself causes. The port's GPU is the one its busiest 3D engine runs on, and it stays chosen through idle seconds and ties; another GPU replaces it only once the port loads it by at least 10%. Until then every GPU counts. `load.jsonl` records the choice as `render_adapter` and keeps the busiest engine on the other GPUs as `background_gpu_other_adapters_percent`. From the launch on, the CPU load leaves out three of Windows' own processes: `System` and `Memory Compression` mostly page, zero and compress memory for the game, and `dwm`, the desktop compositor, puts its frames on the screen. `load.jsonl` keeps them as `windows_system_cpu_percent`, `windows_memory_compression_cpu_percent` and `windows_dwm_cpu_percent` (`null` when Windows gives no value). `dwm` also draws every other window, so close videos and animated windows for a run. High memory compression means RAM is nearly full, which can slow the game down, so look at it before you compare runs. Adjust them with `--max-background-cpu` and `--max-background-gpu`.
 
