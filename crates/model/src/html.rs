@@ -228,6 +228,10 @@ fn port_text(d: &Value, folder: &str) -> Value {
 fn run_json(r: &ReportRun, group: usize) -> Value {
     let d = &r.doc;
     let s = |ptr: &str| d.pointer(ptr).and_then(Value::as_str).unwrap_or("").to_owned();
+    // A runtime in memory is not proof of use. Keep the port's own answer separate.
+    let reported = s("/port_settings/settings/upscaler");
+    let mode = s("/port_settings/settings/upscaler_mode");
+    let port_upscaler = (!reported.trim().is_empty()).then(|| format!("{reported} {mode}").trim().to_owned());
     let metrics: serde_json::Map<String, Value> = RUN_METRICS
         .iter()
         .map(|k| ((*k).to_owned(), d.get(*k).cloned().unwrap_or(Value::Null)))
@@ -267,6 +271,7 @@ fn run_json(r: &ReportRun, group: usize) -> Value {
             .filter(|b| !b.is_null())
             .map_or_else(|| "not sampled".to_owned(), crate::background::verdict_from_json),
         "story_intro": d.get("story_intro").cloned().unwrap_or(Value::Null),
+        "port_upscaler": port_upscaler,
         "upscalers": d
             .get("upscalers")
             .filter(|u| !u.is_null())

@@ -19,7 +19,7 @@ serde_json.workspace = true
 [target.'cfg(windows)'.dependencies]
 virage-sys.workspace = true
 rfd = { version = "0.15.4", default-features = false }
-eframe = { version = "0.33.3", default-features = false, features = ["glow"] }
+eframe = { version = "0.33.3", default-features = false, features = ["glow", "accesskit"] }
 
 [lints]
 workspace = true

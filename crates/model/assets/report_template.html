@@ -819,6 +819,15 @@ footer .mark .url { color: var(--text-primary); font-weight: 600; margin-left: 1
   function portOf(g) {
     return common(runsOf(g).filter(function (r) { return r.port; }), 'port', null, function (k) { return k + ' different ports'; });
   }
+  function reportedUpscaler(g) {
+    return common(behind(g), 'port_upscaler', null, function () { return 'Varies within build'; });
+  }
+  function portWarning() {
+    const values = GROUPS.map(function (_, g) { return reportedUpscaler(g); });
+    if (values.some(function (v) { return !v; })) return 'Active upscaler unconfirmed';
+    if (values.some(function (v) { return v === 'Varies within build' || v !== values[0]; })) return 'Port upscalers differ';
+    return '';
+  }
   function portsText() {
     const seen = [];
     for (let g = 0; g < GROUPS.length; g++) {
@@ -968,7 +977,7 @@ footer .mark .url { color: var(--text-primary); font-weight: 600; margin-left: 1
       if (s && s.verdict) meta.append(el('span', { class: 'chip ' + (s.class || ''), text: s.verdict }));
     } else if (GROUPS.length === 2 && GROUPS[1].settings_vs_a) {
       const sv = GROUPS[1].settings_vs_a;
-      meta.append(el('span', { class: 'chip ' + (sv.class || ''), text: 'B vs A: ' + sv.verdict }));
+      meta.append(el('span', { class: 'chip ' + (sv.class || ''), text: 'Game settings B vs A: ' + sv.verdict }));
     } else if (GROUPS.length > 2) {
       const badSet = [], unkSet = [];
       for (let g = 1; g < GROUPS.length; g++) {
@@ -982,11 +991,13 @@ footer .mark .url { color: var(--text-primary); font-weight: 600; margin-left: 1
       } else if (unkSet.length) {
         meta.append(el('span', { class: 'chip muted', text: 'Settings unknown (' + unkSet.join(', ') + ')' }));
       } else {
-        meta.append(el('span', { class: 'chip good', text: 'All sides vs A: FAIR MATCH' }));
+        meta.append(el('span', { class: 'chip good', text: 'Game settings vs A: FAIR MATCH' }));
       }
     }
     const ports = portsText();
     if (ports) meta.append(el('span', { class: 'chip', title: 'The port (build) of each side: the profile or label it was run with, and what the port reports about itself.', text: 'Port: ' + ports }));
+    const warning = portWarning();
+    if (warning) meta.append(el('span', { class: 'chip muted', text: warning }));
     const res0 = sideRes(0);
     if (GROUPS.length === 1 && res0.text !== 'n/a') {
       meta.append(el('span', { class: 'chip ' + (res0.cls || ''), title: res0.title, text: 'Render: ' + res0.text }));
@@ -1747,6 +1758,11 @@ footer .mark .url { color: var(--text-primary); font-weight: 600; margin-left: 1
     p.line(x0, y + 0.5, x1, y + 0.5, grid, 1);
     const rows = [
       { label: 'Port / build', cell: function (grp, g) { const v = portOf(g); return { text: v || 'not recorded', cls: v ? null : 'muted' }; } },
+      { label: 'Port-reported upscaler', small: true, cell: function (_, g) {
+          return { text: reportedUpscaler(g) || 'Unconfirmed', cls: portWarning() ? 'muted' : null };
+        },
+        vs: function () { return portWarning() ? { text: portWarning(), cls: 'muted' } : null; }
+      },
       { label: 'Valid measured runs', cell: function (grp) { return { text: grp.summary.runs_valid + ' / ' + grp.summary.runs_completed, cls: null }; } },
       {
         label: 'Seal',
