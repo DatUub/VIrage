@@ -6,6 +6,9 @@
 //! `unsafe` code, zero bundled third-party fonts, and reads no foreign process,
 //! window, or account names.
 
+mod picker;
+
+use picker::{Field as PathField, PathPicker};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -264,6 +267,7 @@ struct PlanCacheKey {
 struct CompanionApp {
     config_path: PathBuf,
     config: GuiConfig,
+    picker: PathPicker,
     applied_dark_mode: Option<bool>,
     window_fitted_to_screen: bool,
     tab: Tab,
@@ -400,6 +404,7 @@ impl CompanionApp {
             pending_add: None,
             pending_report: None,
             pending_verify: None,
+            picker: PathPicker::default(),
             confirm_close_modal: false,
             allow_close_while_running: false,
         };
@@ -716,9 +721,9 @@ impl CompanionApp {
         }
     }
 
-    /// Builds a purely lexical preview output path for launch-plan validation
-    /// (zero filesystem `exists()` probes so it is safe to cache without disk I/O).
-    fn lexical_preview_dir_for(&self, profile: &PortProfile) -> Result<PathBuf, String> {
+    /// Recheck the executable on path edits and again at launch in case it moved.
+    fn preview_dir_for(&self, profile: &PortProfile) -> Result<PathBuf, String> {
+        check_port_file(&profile.port_exe)?;
         let root = self.config.effective_results_root_for(Some(profile));
         let abs_root = std::path::absolute(&root)
             .map_err(|e| format!("cannot resolve results folder {}: {e}", root.display()))?;
@@ -736,7 +741,7 @@ impl CompanionApp {
         }
         self.cached_plan_steps = match &key.profile {
             Some(profile) => self
-                .lexical_preview_dir_for(profile)
+                .preview_dir_for(profile)
                 .and_then(|dir| build_launch_plan(profile, &key.settings, &dir))
                 .map(|steps| steps.into_iter().map(|s| s.label).collect()),
             None => Err("no active profile selected".to_owned()),
@@ -790,8 +795,8 @@ impl CompanionApp {
             return;
         };
         let settings = self.config.settings.clone();
-        // Validate eagerly against a lexical preview path (no disk I/O).
-        let preview_dir = match self.lexical_preview_dir_for(&profile) {
+        // Reject a missing port before adding a job to the queue.
+        let preview_dir = match self.preview_dir_for(&profile) {
             Ok(d) => d,
             Err(e) => {
                 self.set_err(format!("Cannot queue job: {e}"));
@@ -827,6 +832,7 @@ impl CompanionApp {
         settings: &RunSettings,
         job_id: Option<u64>,
     ) -> Result<(), String> {
+        check_port_file(&profile.port_exe)?;
         let dir = self.make_series_dir_for(profile, settings)?;
         let steps = build_launch_plan(profile, settings, &dir)?;
         let count = steps.len();
@@ -1277,77 +1283,25 @@ impl CompanionApp {
             let avail_w = ui.available_width();
             let prof = self.config.active_profile_mut();
 
+            let mut draw_path = |ui: &mut Ui, width, field, text: &mut String| {
+                let (title, hint) = if field == PathField::Port {
+                    ("Port Executable (.exe)", "Choose or paste a port .exe")
+                } else {
+                    ("Port Mods Folder", "Choose or paste a mods folder")
+                };
+                field_label(ui, p, title);
+                profile_changed |= self.picker.edit(ui, p, field, text, hint, width);
+            };
             if avail_w >= 620.0 {
-                let half = ((avail_w - 14.0) * 0.5).max(200.0);
-                ui.horizontal_top(|ui| {
-                    ui.spacing_mut().item_spacing.x = 14.0;
-                    ui.allocate_ui_with_layout(
-                        Vec2::new(half, 0.0),
-                        egui::Layout::top_down(egui::Align::LEFT),
-                        |ui| {
-                            field_label(ui, p, "Port Executable (.exe)");
-                            if ui
-                                .add_sized(
-                                    [half, 30.0],
-                                    egui::TextEdit::singleline(&mut prof.port_exe)
-                                        .vertical_align(egui::Align::Center)
-                                        .hint_text(r"D:\Ports\Victory\Victory.exe")
-                                        .font(font_mono(12.2)),
-                                )
-                                .changed()
-                            {
-                                profile_changed = true;
-                            }
-                        },
-                    );
-                    ui.allocate_ui_with_layout(
-                        Vec2::new(half, 0.0),
-                        egui::Layout::top_down(egui::Align::LEFT),
-                        |ui| {
-                            field_label(ui, p, "Port Mods Folder");
-                            if ui
-                                .add_sized(
-                                    [half, 30.0],
-                                    egui::TextEdit::singleline(&mut prof.mods_dir)
-                                        .vertical_align(egui::Align::Center)
-                                        .hint_text(r"D:\Ports\Victory\mods")
-                                        .font(font_mono(12.2)),
-                                )
-                                .changed()
-                            {
-                                profile_changed = true;
-                            }
-                        },
-                    );
+                ui.columns(2, |cols| {
+                    let width = cols[0].available_width();
+                    draw_path(&mut cols[0], width, PathField::Port, &mut prof.port_exe);
+                    draw_path(&mut cols[1], width, PathField::Mods, &mut prof.mods_dir);
                 });
             } else {
-                field_label(ui, p, "Port Executable (.exe)");
-                if ui
-                    .add_sized(
-                        [avail_w, 30.0],
-                        egui::TextEdit::singleline(&mut prof.port_exe)
-                            .vertical_align(egui::Align::Center)
-                            .hint_text(r"D:\Ports\Victory\Victory.exe")
-                            .font(font_mono(12.2)),
-                    )
-                    .changed()
-                {
-                    profile_changed = true;
-                }
+                draw_path(ui, avail_w, PathField::Port, &mut prof.port_exe);
                 ui.add_space(6.0);
-                field_label(ui, p, "Port Mods Folder");
-                if ui
-                    .add_sized(
-                        [avail_w, 30.0],
-                        egui::TextEdit::singleline(&mut prof.mods_dir)
-                            .vertical_align(egui::Align::Center)
-                            .hint_text(r"D:\Ports\Victory\mods")
-                            .font(font_mono(12.2)),
-                    )
-                    .changed()
-                {
-                    profile_changed = true;
-                }
+                draw_path(ui, avail_w, PathField::Mods, &mut prof.mods_dir);
             }
 
             ui.add_space(8.0);
@@ -1367,18 +1321,9 @@ impl CompanionApp {
                     "Set your original game directory here to ensure VIrage never writes or deletes any file inside it. All mod files stay isolated in your port's mods folder.",
                 );
             });
-            if ui
-                .add_sized(
-                    [avail_w, 28.0],
-                    egui::TextEdit::singleline(&mut prof.game_dir)
-                        .vertical_align(egui::Align::Center)
-                        .hint_text(game_folder_hint(&prof.port_exe))
-                        .font(font_mono(12.0)),
-                )
-                .changed()
-            {
-                profile_changed = true;
-            }
+            profile_changed |= self.picker.edit(
+                ui, p, PathField::Game, &mut prof.game_dir, game_folder_hint(&prof.port_exe), avail_w,
+            );
 
             if let Err(why) = &self.cached_target_safety {
                 ui.add_space(8.0);
@@ -2197,15 +2142,10 @@ impl CompanionApp {
                     );
                 },
             );
-            if ui
-                .add(
-                    egui::TextEdit::singleline(&mut self.source_asi_path)
-                        .vertical_align(egui::Align::Center)
-                        .hint_text(r"Path to packaged VIrage.asi")
-                        .desired_width(f32::INFINITY),
-                )
-                .changed()
-            {
+            if self.picker.edit(
+                ui, p, PathField::Source, &mut self.source_asi_path,
+                "Choose or paste the path to VIrage.asi", ui.available_width(),
+            ) {
                 let trimmed = self.source_asi_path.trim();
                 self.cached_source_asi_exists = !trimmed.is_empty() && Path::new(trimmed).is_file();
             }
@@ -2251,20 +2191,16 @@ impl CompanionApp {
                         };
 
                         changed |= form_field(ui, "Profile Name", "e.g. Victory Build #42", &mut prof.name, false);
-                        changed |= form_field(
-                            ui,
-                            "Port Executable",
-                            r"D:\Ports\Victory\Victory.exe",
-                            &mut prof.port_exe,
-                            true,
+                        field_label(ui, p, "Port Executable (.exe)");
+                        changed |= self.picker.edit(
+                            ui, p, PathField::Port, &mut prof.port_exe, "Choose or paste a port .exe", field_w,
                         );
-                        changed |= form_field(
-                            ui,
-                            "Port Mods Folder",
-                            r"D:\Ports\Victory\mods",
-                            &mut prof.mods_dir,
-                            true,
+                        ui.add_space(6.0);
+                        field_label(ui, p, "Port Mods Folder");
+                        changed |= self.picker.edit(
+                            ui, p, PathField::Mods, &mut prof.mods_dir, "Choose or paste a mods folder", field_w,
                         );
+                        ui.add_space(6.0);
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 6.0;
                             let game_needed =
@@ -2281,18 +2217,9 @@ impl CompanionApp {
                                 "Optional safety guardrail: set your actual game directory here so VIrage strictly refuses to ever write or delete any file inside it. All mod files stay isolated inside the port's mods folder.",
                             );
                         });
-                        if ui
-                            .add_sized(
-                                [field_w, 30.0],
-                                egui::TextEdit::singleline(&mut prof.game_dir)
-                                    .vertical_align(egui::Align::Center)
-                                    .hint_text(game_folder_hint(&prof.port_exe))
-                                    .font(font_mono(12.5)),
-                            )
-                            .changed()
-                        {
-                            changed = true;
-                        }
+                        changed |= self.picker.edit(
+                            ui, p, PathField::Game, &mut prof.game_dir, game_folder_hint(&prof.port_exe), field_w,
+                        );
                         ui.add_space(6.0);
 
                         // Put Extra Launch Args + Default Label side-by-side when wide enough
@@ -3572,7 +3499,7 @@ impl CompanionApp {
 
         // Card 1: Folder & Scan Bar
         card_frame(p).show(ui, |ui| {
-            let input_w = (avail_w * 0.42).clamp(200.0, 480.0);
+            let input_w = (avail_w * 0.44).clamp(275.0, 540.0);
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
                 field_label(ui, p, "Results Root");
@@ -3581,18 +3508,9 @@ impl CompanionApp {
                     .effective_results_root()
                     .to_string_lossy()
                     .into_owned();
-                if ui
-                    .add_sized(
-                        [input_w, 28.0],
-                        egui::TextEdit::singleline(&mut self.config.results_root)
-                            .vertical_align(egui::Align::Center)
-                            .hint_text(hint)
-                            .font(font_mono(12.0)),
-                    )
-                    .changed()
-                {
-                    self.dirty = true;
-                }
+                self.dirty |= self.picker.edit(
+                    ui, p, PathField::Results, &mut self.config.results_root, &format!("Default: {hint}"), input_w,
+                );
                 let scan_busy = self.pending_scan.is_some();
                 if secondary_button(
                     ui,
@@ -3622,12 +3540,9 @@ impl CompanionApp {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
                 field_label(ui, p, "External Series");
-                ui.add_sized(
-                    [input_w, 28.0],
-                    egui::TextEdit::singleline(&mut self.external_folder_input)
-                        .vertical_align(egui::Align::Center)
-                        .hint_text(r"Paste any series folder path to compare A/B")
-                        .font(font_mono(12.0)),
+                self.picker.edit(
+                    ui, p, PathField::External, &mut self.external_folder_input,
+                    "Choose or paste a series folder", input_w,
                 );
                 let add_busy = self.pending_add.is_some();
                 if secondary_button(
@@ -4726,7 +4641,7 @@ impl CompanionApp {
 }
 
 impl eframe::App for CompanionApp {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         // Ensure chosen Dark/Light palette stays locked even if OS theme changes.
         if self.applied_dark_mode != Some(self.config.dark_mode) {
             apply_theme(ctx, self.config.dark_mode);
@@ -4748,6 +4663,7 @@ impl eframe::App for CompanionApp {
         }
 
         self.poll_background_tasks();
+        self.picker.poll(&self.config);
 
         let mut is_running = self.runner.as_ref().is_some_and(SeriesRunner::is_running);
 
@@ -4927,6 +4843,8 @@ impl eframe::App for CompanionApp {
                         }
                     });
             });
+
+        self.picker.finish_frame(ctx, frame, &self.config);
 
         // Re-sync PDH pause immediately if a UI click launched a benchmark on this frame.
         let running_after_ui = self.runner.as_ref().is_some_and(SeriesRunner::is_running);
@@ -5557,6 +5475,15 @@ fn label_row(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
     );
 }
 
+fn check_port_file(port: &str) -> Result<(), String> {
+    let path = Path::new(port.trim());
+    if path.is_file() {
+        return Ok(());
+    }
+    let file = path.file_name().and_then(|f| f.to_str()).unwrap_or("Port executable");
+    Err(format!("{file} was not found. Use Browse to choose the port executable."))
+}
+
 /// The game folder field's hint: required when the port starts the game itself.
 fn game_folder_hint(port_exe: &str) -> &'static str {
     if crate::orchestrator::is_title_runner(Path::new(port_exe.trim())) {
@@ -5569,6 +5496,16 @@ fn game_folder_hint(port_exe: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preview_rejects_a_missing_port_before_launch() {
+        let exe = std::env::current_exe().unwrap();
+        let dir = exe.parent().unwrap();
+        assert!(check_port_file(exe.to_str().unwrap()).is_ok());
+        assert!(check_port_file(dir.to_str().unwrap()).is_err());
+        let err = check_port_file(dir.join("missing-port/larp.exe").to_str().unwrap()).unwrap_err();
+        assert!(err.contains("larp.exe") && err.contains("Browse"));
+    }
 
     #[test]
     fn windows_system_fonts_load_into_egui_context() {
