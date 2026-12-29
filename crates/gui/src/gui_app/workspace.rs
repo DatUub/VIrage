@@ -7,6 +7,7 @@ use std::collections::BTreeSet;
 pub(super) struct Workspace {
     pub lib: library::Library,
     pub builds: BTreeSet<usize>,
+    pub comparison: manager::ComparisonView,
     pub external: Vec<PathBuf>,
     pub rescan: bool,
     pub search: String,

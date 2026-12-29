@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! One-file offline HTML report (`report.html`): interactive frame-time
 //! graph (overlay or side by side), percentile curve, memory telemetry,
-//! worst spikes and the A/B comparison of up to eight sides (ports).
+//! worst spikes and the A/B comparison of up to twenty sides (ports).
 //!
 //! The comparison graphic (a preview on the page, downloads as PNG and SVG)
 //! and the page footer end with one datasheet line at the bottom right:
@@ -30,9 +30,9 @@ use crate::{series, settings};
 const TEMPLATE: &str = include_str!("../assets/report_template.html");
 const DATA_MARKER: &str = "@@BENCHFLIGHT_DATA@@";
 /// Sides that can be compared (one categorical colour each).
-pub const MAX_GROUPS: usize = 8;
+pub const MAX_GROUPS: usize = 20;
 /// Side letters as the page shows them (`A` is the baseline).
-const LETTERS: &[u8; MAX_GROUPS] = b"ABCDEFGH";
+pub const LETTERS: &[u8; MAX_GROUPS] = b"ABCDEFGHIJKLMNOPQRST";
 
 /// Metrics copied per run into the page (`m` object).
 const RUN_METRICS: &[&str] = &[
@@ -1051,9 +1051,14 @@ mod tests {
     #[test]
     fn input_limits() {
         assert!(render(&[], "x").is_err());
-        let many: Vec<ReportRun> = (0..9).map(|i| run(&format!("port{i}"), 1, 60.0, false, false)).collect();
-        assert!(render(&many, "x").unwrap_err().contains("at most 8"));
-        assert!(render(&many[..8], "x").is_ok());
+        let many: Vec<ReportRun> = (0..=MAX_GROUPS).map(|i| run(&format!("port{i}"), 1, 60.0, false, false)).collect();
+        assert!(render(&many, "x").unwrap_err().contains("at most 20"));
+        let page = render(&many[..MAX_GROUPS], "x").unwrap();
+        let data = data_of(&page);
+        assert_eq!(data["groups"].as_array().unwrap().len(), MAX_GROUPS);
+        assert_eq!(data["groups"][19]["name"], "port19");
+        assert!(data["groups"][19]["compare"].is_object());
+        assert_eq!(letter(19), 'T');
         // A run without CSV rows still renders (it appears in the tables only).
         let mut one = vec![run("solo", 1, 60.0, false, false)];
         one[0].frames.clear();

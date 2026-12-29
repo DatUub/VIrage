@@ -302,9 +302,9 @@ pub(super) fn discover(cfg: &GuiConfig, extra: &[PathBuf]) -> Library {
 mod tests {
     use super::*;
     use crate::tests::write_series_fixture;
-    struct Temp(PathBuf);
+    pub(super) struct Temp(pub(super) PathBuf);
     impl Temp {
-        fn new(tag: &str) -> Self {
+        pub(super) fn new(tag: &str) -> Self {
             let path = std::env::temp_dir().join(format!(
                 "virage-library-{tag}-{}-{}",
                 std::process::id(),
@@ -491,6 +491,64 @@ mod interaction {
                 }],
             );
         }
+    }
+
+    #[test]
+    fn twenty_builds_keep_their_ids_and_csv_columns_when_charts_are_filtered() {
+        let root = super::tests::Temp::new("compare");
+        let ctx = egui::Context::default();
+        install_system_fonts(&ctx, &system_root_dir()).unwrap();
+        let mut app = CompanionApp::load_workspace(&ctx, root.0.join("config.json")).unwrap();
+        app.pending_scan = None;
+        let mut profiles = vec![];
+        for i in 0..20 {
+            let mods = root.0.join(format!("Build {i:02}"));
+            let dir = mods.join("VIrage/results/test");
+            fs::create_dir_all(&dir).unwrap();
+            write_series_fixture(&dir, 50. + i as f64);
+            profiles.push(PortProfile {
+                name: format!("Build {i:02}"),
+                mods_dir: mods.display().to_string(),
+                ..Default::default()
+            });
+        }
+        let mut lib = discover(
+            &GuiConfig {
+                profiles,
+                ..Default::default()
+            },
+            &[],
+        );
+        app.results = std::mem::take(&mut lib.rows);
+        app.workspace.lib = lib;
+        assert_eq!(app.results.len(), 20);
+        for r in &mut app.results {
+            r.selected = true;
+        }
+        app.comparison_dirty = true;
+        app.tab = Tab::Compare;
+        let has =
+            |parts: &[(String, Pos2)], label: &str| parts.iter().any(|(s, _)| s.contains(label));
+        let parts = render(&ctx, &mut app, 1366., vec![]);
+        assert!(has(&parts, "4 / 20 curves"));
+        click(&ctx, &mut app, 1366., "A only");
+        click(&ctx, &mut app, 1366., "B");
+        assert!(has(&render(&ctx, &mut app, 1366., vec![]), "2 / 20 curves"));
+        click(&ctx, &mut app, 1366., "All curves");
+        assert!(has(
+            &render(&ctx, &mut app, 1366., vec![]),
+            "20 / 20 curves"
+        ));
+        click(&ctx, &mut app, 1366., "Original");
+        click(&ctx, &mut app, 1366., "Average fps");
+        let parts = render(&ctx, &mut app, 1366., vec![]);
+        assert!(has(&parts, "Build 19") && parts.iter().any(|(s, _)| s == "T"));
+        assert!(app.results.iter().all(|r| r.selected));
+        let csv = app.cached_csv_matrix.as_ref().unwrap();
+        assert_eq!(csv.headers.len(), 20);
+        assert!(csv.headers[0].starts_with("A: Build 00"));
+        assert!(csv.headers[19].starts_with("T: Build 19"));
+        assert!(csv.rows.iter().all(|r| r.cells.len() == 20));
     }
 
     #[test]

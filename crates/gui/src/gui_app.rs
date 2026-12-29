@@ -2484,7 +2484,7 @@ impl CompanionApp {
     fn ui_matrix_details(&mut self, ui: &mut Ui, p: &Palette) {
         if self.comparison_dirty {
             self.cached_comparison = compare_selected_settings(&self.results);
-            self.cached_csv_matrix = build_csv_matrix(&self.results);
+            self.cached_csv_matrix = build_csv_matrix(&self.results, &self.workspace.lib);
             self.comparison_dirty = false;
         }
 
@@ -3373,28 +3373,27 @@ fn list_scroll(salt: &str, height: f32) -> egui::ScrollArea {
 
 /// Computes the Excel/CSV comparison matrix from discovered series rows (cached
 /// in `CompanionApp` and recomputed only when results or selection change).
-fn build_csv_matrix(results: &[SeriesRow]) -> Option<CachedCsvMatrix> {
+fn build_csv_matrix(results: &[SeriesRow], lib: &library::Library) -> Option<CachedCsvMatrix> {
     let picked_indices: Vec<usize> = {
         let sel: Vec<usize> = results
             .iter()
             .enumerate()
             .filter(|(_, r)| r.selected)
             .map(|(i, _)| i)
-            .take(8)
             .collect();
         if sel.is_empty() {
-            (0..results.len().min(8)).collect()
+            (0..results.len().min(virage_model::html::MAX_GROUPS)).collect()
         } else {
             sel
         }
     };
-    if picked_indices.is_empty() {
+    if picked_indices.is_empty() || picked_indices.len() > virage_model::html::MAX_GROUPS {
         return None;
     }
 
     let rows: Vec<&SeriesRow> = picked_indices.iter().map(|&i| &results[i]).collect();
     let has_ab = rows.len() >= 2;
-    let letters = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'];
+    let letters = virage_model::html::LETTERS;
 
     let mean_doc_metric = |row: &SeriesRow, key: &str| -> Option<f64> {
         let mut sum = 0.0;
@@ -3590,7 +3589,13 @@ fn build_csv_matrix(results: &[SeriesRow]) -> Option<CachedCsvMatrix> {
     let headers: Vec<String> = rows
         .iter()
         .enumerate()
-        .map(|(i, r)| format!("{}: {}", letters.get(i).copied().unwrap_or('?'), r.name))
+        .map(|(i, r)| {
+            let id = char::from(letters[i]);
+            match lib.info.get(&r.dir) {
+                Some(e) if e.build != r.name => format!("{id}: {} · {}", e.build, r.name),
+                _ => format!("{id}: {}", r.name),
+            }
+        })
         .collect();
 
     Some(CachedCsvMatrix {

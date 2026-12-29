@@ -2,6 +2,7 @@
 //! Profile-wide results, individual reports and comparisons.
 use super::*;
 use std::collections::BTreeSet;
+use virage_model::html::{LETTERS, MAX_GROUPS};
 use workspace::{action, heading, small, title};
 
 fn when(s: &str) -> String {
@@ -99,8 +100,8 @@ impl CompanionApp {
     }
 
     fn export(&mut self, dirs: Vec<PathBuf>) {
-        if dirs.len() > 8 {
-            self.set_err("Choose at most eight results for a report.");
+        if dirs.len() > MAX_GROUPS {
+            self.set_err(format!("Choose at most {MAX_GROUPS} results for a report."));
             return;
         }
         self.start_report_for_dirs(dirs);
@@ -132,7 +133,7 @@ impl CompanionApp {
                     } else {
                         "Compare".to_owned()
                     },
-                    (2..=8).contains(&count),
+                    (2..=MAX_GROUPS).contains(&count),
                     true,
                 ) {
                     self.go(Tab::Compare);
@@ -252,8 +253,8 @@ impl CompanionApp {
                 .count();
         let description = if hidden > 0 {
             format!("{hidden} selected outside this filter. Clear the selection to start over.")
-        } else if count > 8 {
-            "Select up to eight results for comparison.".into()
+        } else if count >= MAX_GROUPS {
+            format!("All {MAX_GROUPS} slots are in use. Uncheck a result to replace it.")
         } else {
             format!(
                 "{} results · {} {}    /    Click a build for details. Tick two or more to compare.",
@@ -364,16 +365,21 @@ impl CompanionApp {
                                 ui.visuals_mut().widgets.inactive.bg_stroke =
                                     Stroke::new(1.25_f32, p.text_dim);
                                 ui.spacing_mut().icon_width = 18.;
+                                let available = r.selected || count < MAX_GROUPS;
+                                if !available {
+                                    ui.disable();
+                                }
                                 let choice = ui
                                     .add_sized(
                                         [25., 30.],
                                         egui::Checkbox::without_text(&mut r.selected),
                                     )
-                                    .on_hover_text("Select for comparison");
+                                    .on_hover_text("Select for comparison")
+                                    .on_disabled_hover_text("Uncheck another result first");
                                 choice.widget_info(|| {
                                     egui::WidgetInfo::selected(
                                         egui::WidgetType::Checkbox,
-                                        true,
+                                        available,
                                         r.selected,
                                         format!("Compare {} {}", e.build, when(&e.date)),
                                     )
@@ -461,7 +467,7 @@ impl CompanionApp {
                     ui,
                     p,
                     "Export HTML / PNG",
-                    self.pending_report.is_none() && !dirs.is_empty() && dirs.len() <= 8,
+                    self.pending_report.is_none() && !dirs.is_empty() && dirs.len() <= MAX_GROUPS,
                     false,
                 ) {
                     self.export(dirs.clone());
@@ -486,7 +492,7 @@ impl CompanionApp {
             ui.collapsing("Spreadsheet and CSV export", |ui| {
                 if self.comparison_dirty {
                     self.cached_comparison = compare_selected_settings(&self.results);
-                    self.cached_csv_matrix = build_csv_matrix(&self.results);
+                    self.cached_csv_matrix = build_csv_matrix(&self.results, &self.workspace.lib);
                     self.comparison_dirty = false;
                 }
                 self.ui_results_csv_matrix(ui, p);
@@ -705,13 +711,17 @@ use library::Entry;
 use serde_json::Value;
 
 fn series_color(p: &Palette, i: usize) -> Color32 {
-    let colors = if p.dark {
+    let colors: [u32; MAX_GROUPS] = if p.dark {
         [
             0x429af6, 0xff842f, 0x71d4a0, 0xffca4e, 0xd990f7, 0xf87489, 0x6ededf, 0xb0aaf6,
+            0xb1de5e, 0xff9fbe, 0x81b6dd, 0xffad6b, 0x72ea75, 0xede381, 0xcca5e2, 0xff6a53,
+            0x51c4ad, 0xa78dfc, 0x9eaec2, 0xe6bc8e,
         ]
     } else {
         [
             0x1467bb, 0xb44900, 0x147544, 0x8c5800, 0x8548a0, 0xa32349, 0x006877, 0x4941a7,
+            0x537900, 0xb13c72, 0x266589, 0x9a470b, 0x357619, 0x756500, 0x863e89, 0xbc311b,
+            0x00715f, 0x6241bb, 0x455b70, 0x815129,
         ]
     };
     let v = colors[i % colors.len()];
@@ -743,8 +753,242 @@ fn resolution(row: &SeriesRow) -> String {
     )
 }
 
-fn chart(ui: &mut Ui, p: &Palette, entries: &[&Entry], fps: bool) {
-    if entries.iter().all(|e| e.history.is_empty()) {
+/// Ordering and visible chart lines never change the exported selection or baseline.
+#[derive(Default)]
+pub(super) struct ComparisonView {
+    dirs: Vec<PathBuf>,
+    lines: BTreeSet<usize>,
+    sort: usize,
+}
+
+impl ComparisonView {
+    fn sync(&mut self, rows: &[&SeriesRow]) {
+        if self.dirs.iter().ne(rows.iter().map(|r| &r.dir)) {
+            self.dirs = rows.iter().map(|r| r.dir.clone()).collect();
+            self.lines = (0..rows.len().min(4)).collect();
+        }
+    }
+
+    fn table(
+        &mut self,
+        ui: &mut Ui,
+        p: &Palette,
+        rows: &[&SeriesRow],
+        entries: &[&Entry],
+        same: bool,
+    ) {
+        let resolutions: Vec<_> = rows.iter().map(|r| resolution(r)).collect();
+        let common = resolutions.iter().all(|s| s == &resolutions[0])
+            && entries.iter().all(|e| e.upscaler == entries[0].upscaler);
+        if common {
+            small(
+                ui,
+                p,
+                format!(
+                    "Render → output   {}     ·     Upscaler   {}",
+                    resolutions[0], entries[0].upscaler
+                ),
+            );
+        }
+        let metrics: Vec<_> = rows
+            .iter()
+            .map(|r| {
+                [
+                    r.avg_fps,
+                    r.low_1pct_fps,
+                    r.p99_ms,
+                    metric(r, "hitches_50ms"),
+                    metric(r, "stutter_pct"),
+                ]
+            })
+            .collect();
+        let labels = [
+            "Original",
+            "Average fps",
+            "1% low",
+            "P99 ms",
+            ">50 ms / run",
+            "Stutter %",
+        ];
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Sort by");
+            egui::ComboBox::from_id_salt("comparison_sort")
+                .width(110.)
+                .selected_text(labels[self.sort])
+                .show_ui(ui, |ui| {
+                    for (i, label) in labels.iter().enumerate() {
+                        ui.selectable_value(&mut self.sort, i, *label);
+                    }
+                });
+            if same {
+                if ui.button("A only").clicked() {
+                    self.lines = BTreeSet::from([0]);
+                }
+                if ui.button("All curves").clicked() {
+                    self.lines = (0..rows.len()).collect();
+                }
+                small(ui, p, format!("{} / {} curves   ·   Click a letter to toggle its line. Export includes all builds.", self.lines.len(),rows.len()));
+            }
+        });
+        let mut order: Vec<_> = (0..rows.len()).collect();
+        if self.sort > 0 {
+            let col = self.sort - 1;
+            order.sort_by(|&a, &b| match (metrics[a][col], metrics[b][col]) {
+                (Some(a), Some(b)) if col < 2 => b.total_cmp(&a),
+                (Some(a), Some(b)) => a.total_cmp(&b),
+                (None, Some(_)) => std::cmp::Ordering::Greater,
+                (Some(_), None) => std::cmp::Ordering::Less,
+                _ => std::cmp::Ordering::Equal,
+            });
+        }
+        let width = ui.available_width();
+        let narrow = width < 760.;
+        let widths = [80., 80., 80., 98., 78.];
+        let count = if narrow { 2 } else { widths.len() };
+        let show_date = width >= 980.;
+        let date_width = if show_date { 138. } else { 0. };
+        let build_w = (width
+            - date_width
+            - widths[..count].iter().sum::<f32>()
+            - 46.
+            - 86.
+            - 6. * (count + 3) as f32)
+            .max(85.);
+        ui.scope(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(6., 2.);
+            ui.horizontal(|ui| {
+                cell(ui, 40., "ID", p.text_dim, false);
+                cell(ui, build_w, "Build", p.text_secondary, false);
+                if show_date {
+                    cell(ui, 132., "Date", p.text_secondary, false);
+                }
+                for i in 0..count {
+                    cell(
+                        ui,
+                        widths[i],
+                        if i == 0 { "Avg fps" } else { labels[i + 1] },
+                        p.text_secondary,
+                        false,
+                    );
+                }
+                cell(ui, 86., "FPS vs A", p.text_secondary, false);
+            });
+            for i in order {
+                let e = entries[i];
+                let r = rows[i];
+                let letter = char::from(LETTERS[i]);
+                let color = series_color(p, i);
+                let settings = format!("{}   ·   {}", resolutions[i], e.upscaler);
+                let delta = match (metrics[0][0], metrics[i][0]) {
+                    _ if i == 0 => "Baseline".into(),
+                    (Some(a), Some(b)) if a > 0. && same_route(rows[0], r) => {
+                        format!("{:+.1}%", 100. * (b - a) / a)
+                    }
+                    _ => "—".into(),
+                };
+                let start = ui.cursor().min;
+                ui.painter().hline(
+                    start.x..=start.x + width,
+                    start.y,
+                    Stroke::new(1.0_f32, p.border_subtle),
+                );
+                ui.push_id(&r.dir, |ui| {
+                    ui.horizontal(|ui| {
+                        if same {
+                            let active = self.lines.contains(&i);
+                            let name = RichText::new(letter.to_string())
+                                .font(font_bold(14.))
+                                .color(if active { p.bg_surface } else { color });
+                            let button = egui::Button::new(name)
+                                .fill(if active { color } else { p.bg_surface })
+                                .stroke(Stroke::new(1.0_f32, color));
+                            if ui
+                                .add_sized([40., 25.], button)
+                                .on_hover_text(format!("Toggle curve {letter} · {}", e.build))
+                                .clicked()
+                            {
+                                if !active {
+                                    self.lines.insert(i);
+                                } else if self.lines.len() > 1 {
+                                    self.lines.remove(&i);
+                                }
+                            }
+                        } else {
+                            cell(ui, 40., &letter.to_string(), color, true);
+                        }
+                        ui.add_sized(
+                            [build_w, 30.],
+                            egui::Label::new(
+                                RichText::new(&e.build)
+                                    .font(font_semibold(14.))
+                                    .color(p.text_primary),
+                            )
+                            .truncate()
+                            .halign(egui::Align::Min),
+                        )
+                        .on_hover_text(format!(
+                            "{}   ·   {}\n{}   ·   {}\n{}\n{}",
+                            e.build,
+                            when(&e.date),
+                            e.test,
+                            e.preset,
+                            settings,
+                            r.dir.display()
+                        ));
+                        if show_date {
+                            cell(ui, 132., &when(&e.date), p.text_secondary, false);
+                        }
+                        for (k, &w) in widths.iter().enumerate().take(count) {
+                            let v = metrics[i][k];
+                            let resp = cell(ui, w, &value(v), p.text_primary, true);
+                            if i > 0
+                                && same_route(rows[0], r)
+                                && let (Some(a), Some(b)) = (metrics[0][k], v)
+                                && a > 0.
+                            {
+                                resp.on_hover_text(format!(
+                                    "{letter} vs A   {:+.1}%",
+                                    100. * (b - a) / a
+                                ));
+                            }
+                        }
+                        cell(
+                            ui,
+                            86.,
+                            &delta,
+                            if i == 0 { color } else { p.text_primary },
+                            true,
+                        );
+                    });
+                    if narrow || !common {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.add_space(40.);
+                            if !common {
+                                small(ui, p, &settings);
+                            }
+                            if narrow {
+                                let [_, _, p99, hitches, stutter] = metrics[i];
+                                small(
+                                    ui,
+                                    p,
+                                    format!(
+                                        "P99 {} ms   ·   >50 ms/run {}   ·   Stutter {}%",
+                                        value(p99),
+                                        value(hitches),
+                                        value(stutter)
+                                    ),
+                                );
+                            }
+                        });
+                    }
+                });
+            }
+        });
+    }
+}
+
+fn chart(ui: &mut Ui, p: &Palette, entries: &[(usize, &Entry)], fps: bool) {
+    if entries.iter().all(|(_, e)| e.history.is_empty()) {
         small(ui, p, "Frame data unavailable for this selection.");
         return;
     }
@@ -777,7 +1021,7 @@ fn chart(ui: &mut Ui, p: &Palette, entries: &[&Entry], fps: bool) {
     let get = |v: f32| if fps { 1000. / v.max(0.01) } else { v };
     let mut samples = entries
         .iter()
-        .flat_map(|e| e.history.iter().map(|(v, _)| get(*v)))
+        .flat_map(|(_, e)| e.history.iter().map(|(v, _)| get(*v)))
         .collect::<Vec<_>>();
     samples.sort_by(f32::total_cmp);
     let ymax = if fps {
@@ -811,7 +1055,7 @@ fn chart(ui: &mut Ui, p: &Palette, entries: &[&Entry], fps: bool) {
             p.text_dim,
         );
     }
-    for (i, e) in entries.iter().enumerate() {
+    for &(i, e) in entries {
         let max = e.history.len().saturating_sub(1).max(1) as f32;
         let mut line = Vec::new();
         for (k, &(v, peak)) in e.history.iter().enumerate() {
@@ -851,16 +1095,27 @@ fn chart(ui: &mut Ui, p: &Palette, entries: &[&Entry], fps: bool) {
             Stroke::new(1.0_f32, p.text_dim),
         );
         resp.on_hover_ui(|ui| {
-            for e in entries {
+            for &(i, e) in entries {
                 if let Some(&(v, peak)) = e
                     .history
                     .get((f * e.history.len().saturating_sub(1) as f32).round() as usize)
                 {
-                    ui.label(format!(
-                        "{} · {:.1} fps · {v:.2} ms · {peak:.1} ms peak",
-                        e.build,
-                        1000. / v
-                    ));
+                    if entries.len() > 4 {
+                        ui.colored_label(
+                            series_color(p, i),
+                            format!(
+                                "{}   {:.1} fps   ·   {v:.2} ms",
+                                char::from(LETTERS[i]),
+                                1000. / v
+                            ),
+                        );
+                    } else {
+                        ui.label(format!(
+                            "{} · {:.1} fps · {v:.2} ms · {peak:.1} ms peak",
+                            e.build,
+                            1000. / v
+                        ));
+                    }
                 }
             }
         });
@@ -899,7 +1154,9 @@ fn scene_bars(ui: &mut Ui, p: &Palette, groups: &[Vec<&SeriesRow>]) {
                             Vec2::new(ui.available_width(), 17.),
                             Sense::hover(),
                         );
-                        let scale = (rect.width() - 49.) / (max as f32);
+                        let scale = (rect.width() - if groups.len() >= 4 { 76. } else { 49. })
+                            .max(0.)
+                            / (max as f32);
                         let bar = Rect::from_min_size(
                             rect.min + Vec2::new(0., 2.),
                             Vec2::new(avg as f32 * scale, 13.),
@@ -923,7 +1180,11 @@ fn scene_bars(ui: &mut Ui, p: &Palette, groups: &[Vec<&SeriesRow>]) {
                         ui.painter().text(
                             bar.right_center() + Vec2::new(6., 0.),
                             egui::Align2::LEFT_CENTER,
-                            format!("{avg:.1}"),
+                            if groups.len() >= 4 {
+                                format!("{} · {avg:.1}", char::from(LETTERS[i]))
+                            } else {
+                                format!("{avg:.1}")
+                            },
                             font_semibold(12.),
                             p.text_primary,
                         );
@@ -1154,7 +1415,7 @@ impl CompanionApp {
             self.verification_box(ui, p);
         }
         if !r.valid_docs.is_empty() {
-            chart(ui, p, &[e], false);
+            chart(ui, p, &[(0, e)], false);
             scene_bars(ui, p, &[self.siblings(r)]);
             hardware(ui, p, &r.valid_docs[0].1);
         }
@@ -1207,58 +1468,74 @@ impl CompanionApp {
         let mut remove = None;
         let mut add = None;
         let mut selected = self.results.iter().filter(|r| r.selected).count();
-        ui.horizontal_wrapped(|ui| {
-            for (k, (i, r)) in self
-                .results
-                .iter()
-                .enumerate()
-                .filter(|(_, r)| r.selected)
-                .enumerate()
-            {
-                let e = &self.workspace.lib.info[&r.dir];
-                let text = format!("●   {}   {}    ×", e.build, when(&e.date));
-                if ui
-                    .add(
-                        egui::Button::new(
-                            RichText::new(text)
-                                .font(font_semibold(13.5))
-                                .color(series_color(p, k)),
-                        )
-                        .min_size(Vec2::new(120., 40.))
-                        .corner_radius(10),
-                    )
-                    .on_hover_text("Remove from comparison")
-                    .clicked()
+        if selected > MAX_GROUPS {
+            small(
+                ui,
+                p,
+                format!("Choose up to {MAX_GROUPS} results in Results."),
+            );
+            if action(ui, p, "Change selection", true, false) {
+                self.go(Tab::Results);
+            }
+            return;
+        }
+        let dense = selected >= 4;
+        if !dense {
+            ui.horizontal_wrapped(|ui| {
+                for (k, (i, r)) in self
+                    .results
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, r)| r.selected)
+                    .enumerate()
                 {
-                    remove = Some(i);
+                    let e = &self.workspace.lib.info[&r.dir];
+                    let text = format!("●   {}   {}    ×", e.build, when(&e.date));
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                RichText::new(text)
+                                    .font(font_semibold(13.5))
+                                    .color(series_color(p, k)),
+                            )
+                            .min_size(Vec2::new(120., 40.))
+                            .corner_radius(10),
+                        )
+                        .on_hover_text("Remove from comparison")
+                        .clicked()
+                    {
+                        remove = Some(i);
+                    }
                 }
-            }
-            if selected < 8 {
-                egui::ComboBox::from_id_salt("comparison_add")
-                    .width(176.)
-                    .selected_text("+    Add a result")
-                    .show_ui(ui, |ui| {
-                        for (i, r) in self.results.iter().enumerate().filter(|(_, r)| !r.selected) {
-                            let e = &self.workspace.lib.info[&r.dir];
-                            if ui
-                                .selectable_label(
-                                    false,
-                                    format!(
-                                        "{}    {}    {}    {}",
-                                        e.build,
-                                        when(&e.date),
-                                        e.test,
-                                        e.preset
-                                    ),
-                                )
-                                .clicked()
+                if selected < MAX_GROUPS {
+                    egui::ComboBox::from_id_salt("comparison_add")
+                        .width(176.)
+                        .selected_text("+    Add a result")
+                        .show_ui(ui, |ui| {
+                            for (i, r) in
+                                self.results.iter().enumerate().filter(|(_, r)| !r.selected)
                             {
-                                add = Some(i);
+                                let e = &self.workspace.lib.info[&r.dir];
+                                if ui
+                                    .selectable_label(
+                                        false,
+                                        format!(
+                                            "{}    {}    {}    {}",
+                                            e.build,
+                                            when(&e.date),
+                                            e.test,
+                                            e.preset
+                                        ),
+                                    )
+                                    .clicked()
+                                {
+                                    add = Some(i);
+                                }
                             }
-                        }
-                    });
-            }
-        });
+                        });
+                }
+            });
+        }
         if let Some(i) = remove {
             self.results[i].selected = false;
             self.comparison_dirty = true;
@@ -1289,14 +1566,24 @@ impl CompanionApp {
             .map(|r| r.dir.clone())
             .collect::<Vec<_>>();
         ui.horizontal_wrapped(|ui| {
-            if action(ui, p, "Change selection", true, false) {
+            if action(
+                ui,
+                p,
+                if dense {
+                    "Add / remove results"
+                } else {
+                    "Change selection"
+                },
+                true,
+                false,
+            ) {
                 self.go(Tab::Results);
             }
             if action(
                 ui,
                 p,
                 "Export HTML / PNG",
-                self.pending_report.is_none() && selected <= 8,
+                self.pending_report.is_none() && selected <= MAX_GROUPS,
                 false,
             ) {
                 self.export(dirs);
@@ -1307,7 +1594,7 @@ impl CompanionApp {
         });
         if self.comparison_dirty {
             self.cached_comparison = compare_selected_settings(&self.results);
-            self.cached_csv_matrix = build_csv_matrix(&self.results);
+            self.cached_csv_matrix = build_csv_matrix(&self.results, &self.workspace.lib);
             self.comparison_dirty = false;
         }
         let Some(cmp) = self.cached_comparison.as_ref() else {
@@ -1357,7 +1644,9 @@ impl CompanionApp {
             ),
         );
         ui.add_space(14.);
-        heading(ui, p, "Settings");
+        if rows.len() < 4 {
+            heading(ui, p, "Settings");
+        }
         ui.colored_label(
             if matched { p.emerald } else { p.amber },
             match cmp.verdict.as_str() {
@@ -1385,65 +1674,91 @@ impl CompanionApp {
             ui.label(format!("{}    {}", d.setting, d.values.join(" / ")));
         }
         ui.add_space(12.);
-        let width = ((ui.available_width() - 198.) / rows.len() as f32).max(166.);
-        egui::ScrollArea::horizontal()
-            .id_salt("summary_scores")
-            .show(ui, |ui| {
-                for (i, label) in [
-                    "Build",
-                    "Render → output",
-                    "Port upscaler",
-                    "Average fps",
-                    "1% low fps",
-                    "P99 ms",
-                    "Hitches > 50 ms / run",
-                    "Stutter %",
-                ]
-                .iter()
-                .enumerate()
-                {
-                    ui.horizontal(|ui| {
-                        cell(ui, 152., label, p.text_secondary, false);
-                        for (k, (r, e)) in rows.iter().zip(&entries).enumerate() {
-                            let number = |x: &SeriesRow| match i {
-                                3 => x.avg_fps,
-                                4 => x.low_1pct_fps,
-                                5 => x.p99_ms,
-                                6 => metric(x, "hitches_50ms"),
-                                _ => metric(x, "stutter_pct"),
-                            };
-                            let mut text = match i {
-                                0 => e.build.clone(),
-                                1 => resolution(r),
-                                2 => e.upscaler.clone(),
-                                _ => value(number(r)),
-                            };
-                            if i >= 3
-                                && k > 0
-                                && same_route(rows[0], r)
-                                && let (Some(a), Some(b)) = (number(rows[0]), number(r))
-                                && a > 0.
-                            {
-                                text.push_str(&format!("     {:+.1}%", 100. * (b - a) / a));
+        let same = rows.iter().all(|r| same_route(rows[0], r));
+        let view = &mut self.workspace.comparison;
+        view.sync(&rows);
+        if rows.len() >= 4 {
+            view.table(ui, p, &rows, &entries, same);
+        } else {
+            let width = ((ui.available_width() - 198.) / rows.len() as f32).max(166.);
+            egui::ScrollArea::horizontal()
+                .id_salt("summary_scores")
+                .show(ui, |ui| {
+                    for (i, label) in [
+                        "Build",
+                        "Render → output",
+                        "Port upscaler",
+                        "Average fps",
+                        "1% low fps",
+                        "P99 ms",
+                        "Hitches > 50 ms / run",
+                        "Stutter %",
+                    ]
+                    .iter()
+                    .enumerate()
+                    {
+                        ui.horizontal(|ui| {
+                            cell(ui, 152., label, p.text_secondary, false);
+                            for (k, (r, e)) in rows.iter().zip(&entries).enumerate() {
+                                let number = |x: &SeriesRow| match i {
+                                    3 => x.avg_fps,
+                                    4 => x.low_1pct_fps,
+                                    5 => x.p99_ms,
+                                    6 => metric(x, "hitches_50ms"),
+                                    _ => metric(x, "stutter_pct"),
+                                };
+                                let mut text = match i {
+                                    0 => e.build.clone(),
+                                    1 => resolution(r),
+                                    2 => e.upscaler.clone(),
+                                    _ => value(number(r)),
+                                };
+                                if i >= 3
+                                    && k > 0
+                                    && same_route(rows[0], r)
+                                    && let (Some(a), Some(b)) = (number(rows[0]), number(r))
+                                    && a > 0.
+                                {
+                                    text.push_str(&format!("     {:+.1}%", 100. * (b - a) / a));
+                                }
+                                cell(
+                                    ui,
+                                    width,
+                                    &text,
+                                    if i == 0 {
+                                        series_color(p, k)
+                                    } else {
+                                        p.text_primary
+                                    },
+                                    true,
+                                );
                             }
-                            cell(
-                                ui,
-                                width,
-                                &text,
-                                if i == 0 {
-                                    series_color(p, k)
-                                } else {
-                                    p.text_primary
-                                },
-                                true,
-                            );
-                        }
-                    });
-                    hairline(ui, p);
-                }
-            });
-        if rows.iter().all(|r| same_route(rows[0], r)) {
-            chart(ui, p, &entries, true);
+                        });
+                        hairline(ui, p);
+                    }
+                });
+        }
+        if same {
+            let curves = view
+                .lines
+                .iter()
+                .map(|&i| (i, entries[i]))
+                .collect::<Vec<_>>();
+            if rows.len() >= 4 {
+                ui.add_space(12.);
+                ui.horizontal_wrapped(|ui| {
+                    for &(i, e) in &curves {
+                        let label = if curves.len() <= 4 {
+                            format!("{}  {}", char::from(LETTERS[i]), e.build)
+                        } else {
+                            char::from(LETTERS[i]).to_string()
+                        };
+                        ui.colored_label(series_color(p, i), label)
+                            .on_hover_text(&e.build);
+                    }
+                });
+            }
+            chart(ui, p, &curves, true);
             scene_bars(
                 ui,
                 p,
