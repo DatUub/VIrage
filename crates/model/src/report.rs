@@ -646,6 +646,7 @@ pub struct RunReport {
     pub passes: Vec<PassSummary>,
     /// The port's own settings for this run (`docs/port-settings.md`);
     /// `None` when not recorded.
+    pub nvidia_shader_heap_bytes: Option<u32>,
     pub native_mode: Option<String>,
     pub port_settings: Option<crate::port_settings::PortSettings>,
     /// External collector metrics summarized over this run's sample window
@@ -1162,6 +1163,7 @@ impl RunReport {
         // Free text (notes, reasons) may quote a path: no account name.
         crate::privacy::redact_json(&mut doc);
         doc["native_mode"]=json!(self.native_mode);
+        doc["nvidia_shader_heap_bytes"]=json!(self.nvidia_shader_heap_bytes);
         doc["suspected_fps_cap"] = json!(suspected_cap(&doc));
         let hash = report_sha256(&doc);
         doc["integrity"]["report_sha256"] = json!(hash);
@@ -1866,6 +1868,9 @@ pub fn validate_run(doc: &Value) -> Result<(), Vec<String>> {
     // Absent in documents written before it was recorded.
     if let Some(cap)=doc.get("suspected_fps_cap") && *cap!=json!(suspected_cap(doc)) {
         errs.push("suspected_fps_cap disagrees with the frame statistics".into());
+    }
+    if let Some(bytes)=doc.get("nvidia_shader_heap_bytes") && !bytes.is_null() && bytes.as_u64().and_then(|v|u32::try_from(v).ok()).is_none() {
+        errs.push("invalid nvidia_shader_heap_bytes".into());
     }
     if let Some(mode)=doc.get("native_mode") && !mode.is_null() && !matches!(mode.as_str(),Some("native_hustler"|"native_clancy"|"native_local")) {
         errs.push("unknown native mode".into());

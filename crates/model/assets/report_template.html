@@ -1769,6 +1769,7 @@ footer .mark .url { color: var(--text-primary); font-weight: 600; margin-left: 1
 
   const GKEYS = ['avg_fps', 'low_1pct_avg_fps', 'low_0_1pct_avg_fps', 'p99_ms', 'stutter_pct', 'hitches_50ms', 'hitches_100ms', 'vram_peak_mb'];
   const SYS_ROWS = [
+    ['NVIDIA shader heap', s => s.shader_heap_bytes == null ? null : 'Heap ' + fmt(s.shader_heap_bytes / 1048576, 0) + ' MiB'],
     ['CPU', function (s) { return s.cpu ? s.cpu + (s.threads ? ' · ' + s.threads + ' threads' : '') : null; }],
     ['RAM', function (s) { return s.ram_gib != null ? s.ram_gib + ' GiB' : null; }],
     ['GPU', function (s) { return s.gpu ? s.gpu + (s.gpu_pick === 'largest' ? ' (assumed)' : '') : null; }],
