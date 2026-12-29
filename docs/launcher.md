@@ -66,6 +66,12 @@ accepted as aliases for all of 1.x (with one warning line in the DLL log).
 Check a custom INI before you ship it with `VIrage-App check-ini VIrage.ini`
 (exit 0 = no warnings).
 
+### Diagnosing unexpected story scripts
+
+For a separate diagnostic launch with `VIRAGE_AUTO=1` and `VIRAGE_EXIT=1`, set `VIRAGE_TRACE_SCRIPTS=1` in the game's environment. With verified startup support, search `VIrage.log` for `script trace`. The first visible tick gives a baseline. Each newly observed active thread logs its tick, run ID (or `outside`), thread ID, hash and known startup name. Compare the times with the first appearance of black bars. Unknown hashes do not identify a mission by themselves.
+
+The trace only observes. Incomplete scans or dropped log lines leave gaps. An empty trace cannot prove that no script ran. Remove the variable before collecting benchmark results, since reading the list each tick adds work.
+
 ### Default tracks
 
 | Button | `VIRAGE_ROUTE` | Time |

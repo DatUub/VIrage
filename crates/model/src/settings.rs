@@ -652,6 +652,15 @@ impl Preset {
         matches!(self, Self::PortWatchSeriesX | Self::PortWatchSeriesS)
     }
 
+    /// Both ray-traced shadow quality fields must match this level.
+    pub fn rt_shadow_quality(self) -> Option<&'static str> {
+        match self {
+            Self::PortWatchSeriesX => Some("Ultra"),
+            Self::PortWatchSeriesS => Some("Low"),
+            _ => None,
+        }
+    }
+
     pub fn display_name(self) -> &'static str {
         match self {
             Self::PortWatchSeriesX => "PortWatch Series X",
@@ -812,7 +821,7 @@ impl RunFacts {
 
 /// The rules of `preset` that one snapshot decides on its own: base
 /// profile, output size and whether it is applied, motion blur, render
-/// size, applied scaling mode, no change waiting. Empty for `custom`. Part
+/// size, RT shadows, applied scaling mode, no change waiting. Empty for `custom`. Part
 /// of [`compliance`]; the `.asi` logs it before every run.
 pub fn snapshot_problems(s: &Snapshot, preset: Preset) -> Vec<String> {
     let Some((out_target, profile_target, render_target)) = preset.target() else {
@@ -845,6 +854,17 @@ pub fn snapshot_problems(s: &Snapshot, preset: Preset) -> Vec<String> {
     // native scaling. Check the dimensions rather than inferring the ratio.
     if let Some(required) = render_target && s.render != required {
         r.push(format!("render {}x{}, expected {}x{}", s.render[0], s.render[1], required[0], required[1]));
+    }
+    if let Some(required) = preset.rt_shadow_quality() {
+        for (key, label) in [
+            ("advanced.rtDirectionalShadows", "directional"),
+            ("advanced.rtLocalShadows", "local"),
+        ] {
+            let actual = s.quality(key);
+            if actual != required {
+                r.push(format!("RT {label} shadows {actual}, expected {required}"));
+            }
+        }
     }
     if s.scaling_setting() != Some(s.scaling_applied) {
         r.push(format!(
@@ -1204,6 +1224,46 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn portwatch_checks_each_rt_shadow_and_rejects_unknown_levels() {
+        for (preset, level, required) in [
+            (Preset::PortWatchSeriesX, 3u32, "Ultra"),
+            (Preset::PortWatchSeriesS, 0u32, "Low"),
+        ] {
+            let mut raw = sample_raw();
+            let (output, profile, render) = preset.target().unwrap();
+            raw.output = output;
+            raw.render = render.unwrap();
+            raw.block[BASE_PROFILE_OFFSET..BASE_PROFILE_OFFSET + 4].copy_from_slice(&profile.to_le_bytes());
+            put(&mut raw.block, "video.resolutionFullscreen", &[output[0].to_le_bytes(), output[1].to_le_bytes()].concat());
+            put(&mut raw.block, "advanced.rtDirectionalShadows", &level.to_le_bytes());
+            put(&mut raw.block, "advanced.rtLocalShadows", &level.to_le_bytes());
+            let good = Snapshot::decode(&raw).unwrap();
+            assert!(snapshot_problems(&good, preset).is_empty());
+            for (key, label) in [("advanced.rtDirectionalShadows", "directional"), ("advanced.rtLocalShadows", "local")] {
+                for (other, text) in [(2u32, "High"), (99, "99")] {
+                    put(&mut raw.block, key, &other.to_le_bytes());
+                    let bad = Snapshot::decode(&raw).unwrap();
+                    let expected = format!("RT {label} shadows {text}, expected {required}");
+                    assert_eq!(snapshot_problems(&bad, preset), std::slice::from_ref(&expected));
+                    for old in [Preset::Standard1080, Preset::High1440, Preset::Custom] {
+                        assert_eq!(snapshot_problems(&bad, old), snapshot_problems(&good, old));
+                    }
+                    let mut rec = SettingsRecord {
+                        start: Ok(bad.clone()), end: Ok(bad.clone()), prewarm: Some(prewarm_for(&bad)),
+                    };
+                    let f = facts(preset);
+                    assert_eq!(compliance(&rec, &f), [expected]);
+                    assert_eq!(rec.to_json(&f)["compliance"]["rated"], false);
+                    rec.start = Ok(good.clone());
+                    rec.prewarm = Some(prewarm_for(&good));
+                    assert_eq!(rec.to_json(&f)["compliance"]["rated"], false);
+                }
+                put(&mut raw.block, key, &level.to_le_bytes());
+            }
+        }
+    }
+
+    #[test]
     fn portwatch_checks_both_sizes_and_fg_independently_of_the_scaling_preset() {
         for (preset, out, render, profile) in [
             (Preset::PortWatchSeriesX, [3840u32, 2160u32], [2560, 1440], SERIES_X_PROFILE),
@@ -1214,6 +1274,9 @@ pub(crate) mod tests {
             raw.output = out;
             raw.render = render;
             put(&mut raw.block, "video.resolutionFullscreen", &[out[0].to_le_bytes(), out[1].to_le_bytes()].concat());
+            let rt = if preset == Preset::PortWatchSeriesX { 3u32 } else { 0 };
+            put(&mut raw.block, "advanced.rtDirectionalShadows", &rt.to_le_bytes());
+            put(&mut raw.block, "advanced.rtLocalShadows", &rt.to_le_bytes());
             let scaled = Snapshot::decode(&raw).unwrap();
             assert!(snapshot_problems(&scaled, preset).is_empty());
             // Both ports report Mode1o1 with the right sizes, including DLSS.

@@ -1,13 +1,15 @@
 # PortWatch reports
 
-In VIrage-App update the mod and tracks, select **PortWatch Series X** or **PortWatch Series S**, then start the benchmark. Set the graphics **in the port** first. VIrage only reads them. Turn motion blur and frame generation off. Any upscaler is allowed. Set the actual render and output sizes below. The game can report native scaling even with an active port upscaler.
+In VIrage-App update the mod and tracks, select **PortWatch Series X** or **PortWatch Series S**, then start the benchmark. Set the graphics **in the port** first. VIrage only reads them. Turn motion blur and frame generation off. Any upscaler is allowed. Set the render and output sizes and both ray-traced shadow levels below. The game can report native scaling even with an active port upscaler.
 
-| Board and preset key | Base reported by the game | Render | Output |
-|---|---|---|---|
-| `portwatch-series-x` | Series X | 2560×1440 | 3840×2160 |
-| `portwatch-series-s` | Series S | 1280×720 | 1920×1080 |
+| Board and preset key | Base reported by the game | Render | Output | RT directional shadows | RT local shadows |
+|---|---|---|---|---|---|
+| `portwatch-series-x` | Series X | 2560×1440 | 3840×2160 | Ultra | Ultra |
+| `portwatch-series-s` | Series S | 1280×720 | 1920×1080 | Low | Low |
 
-Both presets select the shipped `virage-reference` track. Each of its seven passes runs twice in one session, first a prewarm and then one measurement. The seven passes took about 24 minutes including prewarm on VODKA Continued 1.1.3. Timing varies by system. Keep the entire folder for verification. Upload **all JSON files**, preserving each pass folder so repeated filenames stay separate. Do not mix sessions.
+A wrong or unknown level for either shadow setting prevents a validated seal. Check both values in `settings.start.advanced.rtDirectionalShadows` and `settings.start.advanced.rtLocalShadows`. The same values must hold through the end of the run.
+
+Both presets select the shipped `virage-reference` track. Each of its seven passes runs twice in one session, first a prewarm and then one measurement. Allow about 25 minutes for all seven passes including prewarm on VODKA Continued 1.1.3. Timing varies by system. Keep the entire folder for verification. Upload **all JSON files**, preserving each pass folder so repeated filenames stay separate. Do not mix sessions.
 
 ## Launchers
 

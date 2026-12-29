@@ -873,11 +873,13 @@ pub fn definitions_json() -> Value {
     definitions_for(false)
 }
 
+pub(crate) const PORTWATCH_RT_RULE: &str = ", directional and local RT shadows Ultra on Series X or Low on Series S";
+
 pub(crate) fn definitions_for(portwatch: bool) -> Value {
     let rules = if portwatch {
-        "output and render sizes, base profile, motion blur off, frame generation measured off or explicitly unverified"
+        format!("output and render sizes, base profile{PORTWATCH_RT_RULE}, motion blur off, frame generation measured off or explicitly unverified")
     } else {
-        "output size, base profile, motion blur off, frame generation measured off"
+        "output size, base profile, motion blur off, frame generation measured off".to_owned()
     };
     json!({
         "native_engine_fps": "Engine frames per second measured inside the title: one QPC sample per engine frame at camManager::CommitRenderedFrame. Frames inserted after the engine (driver, upscaler or port frame generation) are not counted. Same value as avg_fps.",

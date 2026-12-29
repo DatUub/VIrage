@@ -78,15 +78,23 @@ Don't touch mouse or keyboard while the flight is running:
 
 ## Which ports work
 
-VIrage works on Windows 10/11 x64 with title build **1.0.2.1** (`game_scarlett_master.exe`) across compatibility layers — without modifying game files:
+VIrage works on Windows 10/11 x64 with title build **1.0.2.1** (`game_scarlett_master.exe`) across compatibility layers, without modifying game files.
 
-| Port | Status in v1.0 | Direct boot (no save needed) |
-|---|---|---|
-| **Kelvaroq** | Actively live-validated | Yes (`kelvaroq_on_title_mapped`) |
-| **VODKA** | Actively live-validated | Yes (automatic one-shot entry gate, no save files written) |
-| **Victory** | Supported (no longer actively tested) | Yes (`victory_on_title_mapped`) |
-| **Legend** | Interactive F6, which is not in the v1.0.0 downloads (no longer actively tested) | Save-based interactive mode |
-| **Other 1.0.2.1 ports** | Supported via `mods\` or `*_LOAD_DLLS` | Automatic entry gate or save-based fallback |
+What we tested ourselves, with which version and how VIrage was started. **Works**: we ran it and the verifier passes. **Should work**: not tested by us yet, nothing known against it. **Known issue**: see the linked issue.
+
+| Port | Version tested | How VIrage was started | Status |
+|---|---|---|---|
+| **Coroq** | 1.5.1 | `virage.exe` (`--load-dlls-env COROQ_LOAD_DLLS`) | Works |
+| **LMB** (LarpMoreBetter) | 0.8.1 | `virage.exe` (`--mods-dir`) | Works (set the NVIDIA shader heap first: `larp.exe nv-profile`) |
+| **LMB** | 0.8.1 | Headless `VIrage.asi` left in `mods` | Known issue in 1.0.0 ([#159](https://github.com/VIrage-bench/VIrage/issues/159)), fixed in 1.0.1 |
+| **LMB** | 0.8.1 | VIrage-App with `bin\larp.exe` | Known issue in 1.0.0 ([#166](https://github.com/VIrage-bench/VIrage/issues/166)), fixed in 1.0.1 |
+| **VODKA** | 0.9.0 | `virage.exe` | Works, capped at 30 fps by default ([#144](https://github.com/VIrage-bench/VIrage/issues/144)) |
+| **Kelvaroq** | last release | `virage.exe` | Worked (project stopped) |
+| **Victory** | last release | `virage.exe` | Worked (no longer tested) |
+| **Legend** | 0.4.1 | Headless `VIrage.asi` in `mods` | Known issue: hooks the same camera function, exit code 22 (fix on Legend's side) |
+| **Other 1.0.2.1 ports** | — | `mods\` folder or a `*_LOAD_DLLS` variable | Should work |
+
+Direct boot (no save, no menus) works on every port marked **Works**, through the entry gate or the port's own callback. We update this table when a port is tested again or a new one is added.
 
 > **Tip for first-time interactive runs (F6, not in the v1.0.0 downloads):** If you launch into a brand-new save interactively (without unattended Direct Boot), finish the opening story intro before benchmarking — the intro renders a much lighter scene and can interrupt the flight. Every run records whether the intro was active so results can't be mixed up accidentally.
 
@@ -120,7 +128,7 @@ VIrage reads the game's real in-memory settings at the start and end of every ru
 | `1080p-standard` | 1920×1080 | Series S | Motion Blur off, Frame Generation off, valid prewarm run, no mid-run changes |
 | `1440p-high` | 2560×1440 | Series X | Motion Blur off, Frame Generation off, valid prewarm run, no mid-run changes |
 
-[PortWatch Series X and S](docs/portwatch.md) check both render and output resolution and run all seven reference passes with prewarm.
+[PortWatch Series X and S](docs/portwatch.md) check render and output resolution and both RT shadow levels (Ultra on X, Low on S). Each preset runs all seven reference passes with prewarm.
 
 When comparing two runs in `report.html` or the Companion App, identical settings show **`FAIR MATCH (Identical Settings)`**, while any difference lists **`SETTINGS MISMATCH`** with the exact changed options.
 
@@ -328,4 +336,4 @@ VIrage / BenchFlight is free software under the GNU General Public License, vers
 
 This is an independent project. It is not affiliated with, endorsed by, or connected to the developer or publisher of the game, or to any of the compatibility layers it runs on. All trademarks belong to their owners.
 
-This repository contains no game files, no game assets, no game data, and no proprietary SDKs. So that the mod can verify the exact build before it touches anything, `crates/asi/src/title.rs` records addresses, structure offsets and 29 byte sequences copied from the game executable (1322 bytes in total): the entries of the functions VIrage hooks or calls, two identity anchors, and excerpts of the settings manager's and the script scheduler's code from which unit tests prove every address and offset VIrage reads there. For unattended direct boot, `crates/asi/src/title/direct.rs` adds 11 expected byte sequences (196 bytes in total), including two padding ranges. The patcher checks the originals before changing code in memory and uses them for rollback. Unit tests keep both counts exact. VIrage needs a legally obtained copy of the game and a compatibility layer, neither of which is provided here.
+This repository contains no game files, no game assets, no game data, and no proprietary SDKs. So that the mod can verify the exact build before it touches anything, `crates/asi/src/title.rs` records addresses, structure offsets and 33 byte sequences copied from the game executable (1399 bytes in total): the entries of the functions VIrage hooks or calls, two identity anchors, excerpts of the idle camera's timer code, and excerpts of the settings manager's and the script scheduler's code from which unit tests prove every address and offset VIrage reads there. For unattended direct boot, `crates/asi/src/title/direct.rs` adds 11 expected byte sequences (196 bytes in total), including two padding ranges. The patcher checks the originals before changing code in memory and uses them for rollback. Unit tests keep both counts exact. VIrage needs a legally obtained copy of the game and a compatibility layer, neither of which is provided here.
