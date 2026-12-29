@@ -849,6 +849,34 @@ pub fn config_json(c: &Config) -> Value {
     })
 }
 
+/// Conservative advisory for measured engine frames, independent of presentation.
+pub fn suspected_cap(doc: &Value) -> Option<u32> {
+    if !doc["valid"].as_bool()? || doc["is_warmup_run"].as_bool()==Some(true)
+        || doc["frames"].as_u64()? < 120 || doc["duration_s"].as_f64()? < 5.0 {return None;}
+    let fps=doc["avg_fps"].as_f64()?;
+    let cap=[24_u32,25,30,40,45,48,50,60,72,75,80,85,90,100,120,125,144,150,160,165,180,200,240,300,360,480]
+        .into_iter().find(|&v|(fps/f64::from(v)-1.).abs() <= 0.003)?;
+    let target=1000./f64::from(cap);
+    if doc["delta_p95_ms"].as_f64()? > target*0.01 {return None;}
+    for key in ["p50_ms","p95_ms","p99_ms"] {
+        if (doc[key].as_f64()? / target - 1.).abs()>0.012 {return None;}
+    }
+    Some(cap)
+}
+
+#[test]
+fn cap_needs_a_flat_measured_cadence() {
+    let mut d=json!({"valid":true,"frames":1800,"avg_fps":29.97,"duration_s":60.0,"p50_ms":33.33,"p95_ms":33.4,"p99_ms":33.5,"delta_p95_ms":0.07});
+    assert_eq!(suspected_cap(&d), Some(30));
+    for (field,v) in [("avg_fps",json!(31)),("p99_ms",json!(38)),("delta_p95_ms",json!(0.9)),("duration_s",json!(2)),("valid",json!(false)),("is_warmup_run",json!(true))] {
+        let mut varied=d.clone(); varied[field]=v; assert_eq!(suspected_cap(&varied),None);
+    }
+    d["avg_fps"]=json!(144);
+    for f in ["p50_ms","p95_ms","p99_ms"]{d[f]=json!(6.945);}
+    d["delta_p95_ms"]=json!(0.01);
+    assert_eq!(suspected_cap(&d),Some(144));
+}
+
 /// `flown_m` of a run document from its members (see [`RunReport::flown_m`]).
 pub fn flown_m(speed_kmh: f64, route_time_s: f64, duration_s: f64, length_m: f64) -> f64 {
     round((speed_kmh / 3.6 * route_time_s.min(duration_s)).min(length_m).max(0.0), 1)
@@ -1132,6 +1160,9 @@ impl RunReport {
         });
         // Free text (notes, reasons) may quote a path: no account name.
         crate::privacy::redact_json(&mut doc);
+        if let Some(cap) = suspected_cap(&doc) {
+            doc["suspected_fps_cap"] = json!(cap);
+        }
         let hash = report_sha256(&doc);
         doc["integrity"]["report_sha256"] = json!(hash);
         doc

@@ -81,3 +81,13 @@ them exactly.
 When a run fails, `failure.code` and the process exit code say why
 ([Failure codes](failures.md)); then look up its `reason` in
 [Troubleshooting](troubleshooting.md).
+
+## Possible FPS limit (#144)
+
+At least five measured seconds and 120 engine frames are required. The mean must be
+within 0.3% of a common cap, P50, P95 and P99 within 1.2% of its frame time,
+and the 95th percentile of consecutive frame time differences at most 1% of it.
+The optional `suspected_fps_cap` field is in FPS. A flat engine cadence can also occur
+without a limiter. Check VSync and the port and driver before interpreting a gap.
+The report withholds performance verdicts when either side appears capped.
+Older run files are evaluated at display time without changing them.

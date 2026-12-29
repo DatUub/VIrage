@@ -317,6 +317,9 @@ pub fn compare_selected_settings(rows: &[SeriesRow]) -> Option<ComparisonPreview
 
     for row in &checked {
         sides.push(row.name.clone());
+        if let Some(cap)=row.valid_docs.iter().find_map(|(_,d)|virage_model::report::suspected_cap(d)) {
+            warnings.push(format!("{} · Possible {cap} fps limit. Compare uncapped runs.",row.name));
+        }
         routes.insert(row.route.as_str());
         for h in &row.route_sha256 {
             route_hashes.insert(h.as_str());

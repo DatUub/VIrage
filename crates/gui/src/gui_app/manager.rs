@@ -1465,6 +1465,9 @@ impl CompanionApp {
                     },
                 );
             });
+            if let Some(cap)=r.valid_docs.iter().find_map(|(_,d)|virage_model::report::suspected_cap(d)){
+                ui.colored_label(p.amber,format!("Possible {cap} fps limit"));
+            }
             summary_metric(ui, p, "1% low fps", value(r.low_1pct_fps));
             summary_metric(ui, p, "P99 ms", value(r.p99_ms));
             summary_metric(
