@@ -8,6 +8,7 @@ pub(super) struct Workspace {
     pub lib: library::Library,
     pub builds: BTreeSet<usize>,
     pub comparison: manager::ComparisonView,
+    pub share: Option<manager::ShareDialog>,
     heap_cache: std::collections::BTreeMap<PathBuf, Option<u32>>,
     pub external: Vec<PathBuf>,
     pub rescan: bool,
@@ -303,6 +304,7 @@ impl CompanionApp {
     }
 
     pub(super) fn draw_workspace(&mut self, ctx: &egui::Context, p: &Palette) {
+        self.share_dialog(ctx);
         let compact = ctx.content_rect().width() < 990.;
         let width = if compact { 153. } else { 208. };
         let pad = if compact { 14 } else { 32 };
@@ -833,8 +835,8 @@ impl CompanionApp {
     fn test_screen(&mut self, ui: &mut Ui, p: &Palette) {
         let running = self.runner.as_ref().is_some_and(SeriesRunner::is_running);
         if !running && !self.queue_running && !self.queue_waiting_idle {
-            let selected=self.workspace.builds.iter().copied().collect::<Vec<_>>();
-            self.show_shader_heap(ui,p,&selected);
+            let selected = self.workspace.builds.iter().copied().collect::<Vec<_>>();
+            self.show_shader_heap(ui, p, &selected);
         }
         ui.horizontal_wrapped(|ui| {
             title(ui, p, "Choose what to test");
