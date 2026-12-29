@@ -1544,12 +1544,21 @@ fn setup(
             check.startup_problems().join("; ")
         );
     }
+    if check.idle_ready() {
+        info!("idle camera: all {} sites match (kept away during a run)", title::idle::SITES.len());
+    } else {
+        warn!(
+            "idle camera: not handled ({}); without player input the title soon shows black bars and depth of field",
+            check.idle_problems().join("; ")
+        );
+    }
     if !crate::module_pinned() {
         return Err("VIrage.asi could not be pinned in memory, so no hook is installed (an unload would leave the title jumping into freed code)".into());
     }
     // SAFETY: the image and every site were verified just above; the
-    // start-up entries only if their own sites and globals checked out.
-    let title_access = unsafe { crate::game::Title::new(img.base, check.startup_ready()) };
+    // start-up entries and the idle camera only if their own sites and globals
+    // checked out.
+    let title_access = unsafe { crate::game::Title::new(img.base, check.startup_ready(), check.idle_ready()) };
     let rt = runtime::init(title_access)?;
     for (site, cb) in [
         (title::SCR_THREAD_UPDATE_ALL, runtime::on_script_tick as crate::hook::Callback),

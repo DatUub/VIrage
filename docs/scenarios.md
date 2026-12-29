@@ -105,9 +105,9 @@ loaded until the run ends, flights and moves between passes alike. When
 passes set different intervals, the shortest one applies. The taps go through
 Victory's emulated pad (`VICTORY_KEYS_FILE`), so the game counts them as
 player input. The camera may settle a few degrees from where it started. The
-report records the interval as `scenario.camera_nudge_s`. Runs start a new game
-with the camera alone, which never cuts to the idle camera, so the runner sends
-no taps: the setting is kept for older tracks.
+report records the interval as `scenario.camera_nudge_s`. The runner sends no
+taps any more: `virage.dll` resets the game's idle timer on every script tick
+of a run, and the setting is kept for older tracks.
 
 The optional density settings request spawn multipliers between 0 and 1.
 `virage.dll` applies them on every script tick of the flight. The requested values do not guarantee

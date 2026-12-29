@@ -2061,9 +2061,7 @@ impl CompanionApp {
 
             let viewport_h = (ui.ctx().content_rect().height() - 120.0).max(320.0);
             let list_h = (viewport_h * 0.40).clamp(180.0, 360.0);
-            egui::ScrollArea::vertical()
-                .id_salt("profiles_list")
-                .max_height(list_h)
+            list_scroll("profiles_list", list_h)
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 6.0;
                     for idx in 0..self.config.profiles.len() {
@@ -2477,9 +2475,7 @@ impl CompanionApp {
                         eyebrow_label(ui, p, "Deployment Activity Log");
                         ui.add_space(3.0);
                         console_frame(p).show(ui, |ui| {
-                            egui::ScrollArea::vertical()
-                                .id_salt("install_log")
-                                .max_height(140.0)
+                            list_scroll("install_log", 140.0)
                                 .stick_to_bottom(true)
                                 .show(ui, |ui| {
                                     ui.set_min_width(ui.available_width());
@@ -3174,9 +3170,7 @@ impl CompanionApp {
                 Ok(steps) => {
                     well_frame(p).show(ui, |ui| {
                         ui.set_min_width(ui.available_width());
-                        egui::ScrollArea::vertical()
-                            .id_salt("launch_plan_scroll")
-                            .max_height(180.0)
+                        list_scroll("launch_plan_scroll", 180.0)
                             .show(ui, |ui| {
                                 ui.spacing_mut().item_spacing.y = 6.0;
                                 for (i, label) in steps.iter().enumerate() {
@@ -3344,9 +3338,7 @@ impl CompanionApp {
                         let mut remove_idx: Option<usize> = None;
                         let q_len = self.queue.len();
 
-                        egui::ScrollArea::vertical()
-                            .id_salt("bench_queue_scroll")
-                            .max_height(190.0)
+                        list_scroll("bench_queue_scroll", 190.0)
                             .show(ui, |ui| {
                                 ui.spacing_mut().item_spacing.y = 6.0;
                                 for (idx, job) in self.queue.iter().enumerate() {
@@ -3527,9 +3519,7 @@ impl CompanionApp {
                 ui.add_space(8.0);
 
                 console_frame(p).show(ui, |ui| {
-                    egui::ScrollArea::vertical()
-                        .id_salt("run_exec_log")
-                        .max_height(170.0)
+                    list_scroll("run_exec_log", 170.0)
                         .stick_to_bottom(true)
                         .show(ui, |ui| {
                             ui.set_min_width(ui.available_width());
@@ -5078,6 +5068,19 @@ fn two_col_responsive<S>(
     }
 }
 
+/// A vertical list that shows up to `height` points before it scrolls.
+///
+/// `two_col_responsive` starts its columns with a height of 0. A `ScrollArea`
+/// with no height left falls back to egui's minimum of 64 points, however tall
+/// the window is, so the minimum is set to `height` too. A shorter list still
+/// shrinks to its content.
+fn list_scroll(salt: &str, height: f32) -> egui::ScrollArea {
+    egui::ScrollArea::vertical()
+        .id_salt(salt)
+        .max_height(height)
+        .min_scrolled_height(height)
+}
+
 /// Computes the Excel/CSV comparison matrix from discovered series rows (cached
 /// in `CompanionApp` and recomputed only when results or selection change).
 fn build_csv_matrix(results: &[SeriesRow]) -> Option<CachedCsvMatrix> {
@@ -5562,6 +5565,63 @@ mod tests {
             assert!(size.x >= 720.0 && size.y >= 520.0, "{w}x{h} -> {size:?}");
             assert!(size.x <= (w - 48.0).max(720.0), "{w}x{h} -> {size:?}");
             assert!(size.y <= (h - 84.0).max(520.0), "{w}x{h} -> {size:?}");
+        }
+    }
+
+    /// Height of a `list_scroll` with `rows` rows of 60 points in the left
+    /// column of a page laid out like the App's (main scroll area, two columns
+    /// from 880 points on).
+    fn list_height_in_left_column(window_w: f32, rows: usize) -> f32 {
+        let ctx = egui::Context::default();
+        let mut height = 0.0;
+        // The scroll area settles on its size after the first frames.
+        for _ in 0..3 {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    Vec2::new(window_w, 900.0),
+                )),
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    egui::ScrollArea::vertical()
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            two_col_responsive(
+                                ui,
+                                &mut height,
+                                0.36,
+                                880.0,
+                                |height, ui| {
+                                    // The space the list takes in the page: the
+                                    // `inner_rect` it returns is not shrunk yet.
+                                    let taken = ui.scope(|ui| {
+                                        list_scroll("test_list", 300.0).show(ui, |ui| {
+                                            ui.spacing_mut().item_spacing.y = 0.0;
+                                            for _ in 0..rows {
+                                                ui.allocate_space(Vec2::new(100.0, 60.0));
+                                            }
+                                        });
+                                    });
+                                    *height = taken.response.rect.height();
+                                },
+                                |_, _| {},
+                            );
+                        });
+                });
+            });
+        }
+        height
+    }
+
+    #[test]
+    fn lists_use_their_full_height_in_two_columns() {
+        for window_w in [1600.0, 800.0] {
+            // More rows than fit: the full height, not egui's minimum of 64.
+            assert_eq!(list_height_in_left_column(window_w, 10), 300.0, "{window_w}");
+            // Fewer rows: no empty space below them.
+            assert_eq!(list_height_in_left_column(window_w, 2), 120.0, "{window_w}");
         }
     }
 
