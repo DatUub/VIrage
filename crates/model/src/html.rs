@@ -75,6 +75,8 @@ pub struct ReportRun {
     pub verified: Option<bool>,
     /// Optional external collector summaries aligned from `<dir>/metrics/*.jsonl`.
     pub collectors: Vec<CollectorMetricSummary>,
+    /// Local input only. Never serialize host paths into a shareable report.
+    pub snapshot_dir: Option<std::path::PathBuf>,
 }
 
 impl ReportRun {
@@ -138,6 +140,7 @@ pub fn report_run_in_dir(group: &str, f: &RunFiles<'_>, dir: Option<&Path>) -> R
         doc,
         frames,
         verified: Some(check.passed()),
+        snapshot_dir: dir.map(Path::to_owned),
         collectors: Vec::new(),
     })
 }
@@ -273,7 +276,7 @@ fn run_json(r: &ReportRun, group: usize) -> Value {
             .get("snapshots")
             .filter(|x| !x.is_null())
             .and_then(crate::report::SnapshotsRecord::from_json)
-            .map_or(Value::Null, |sn| json!({ "status": sn.status, "count": sn.items.len() })),
+            .map_or(Value::Null, |sn| sn.to_json()),
         "passes": project_passes(d),
         "collectors": r.collectors.iter().map(CollectorMetricSummary::to_json).collect::<Vec<_>>(),
         "seal": d.pointer("/settings/seal").and_then(Value::as_str).unwrap_or("not recorded"),
@@ -289,6 +292,7 @@ fn run_json(r: &ReportRun, group: usize) -> Value {
             .and_then(Value::as_str)
             .map_or_else(|| format!("settings not read ({})", s("/settings/status")), str::to_owned),
         "res": resolution_text(d),
+        "game_output": d.pointer("/settings/end/applied/output"),
         "spikes": d.get("top_spikes").cloned().unwrap_or_else(|| json!([])),
         "t": t,
         "dt": dt,
@@ -698,7 +702,40 @@ pub fn render_checked(runs: &[ReportRun], sides: &[SideCheck], generated_utc: &s
         "runs": runs_json,
         "definitions": definitions,
     });
-    Ok(TEMPLATE.replacen(DATA_MARKER, &script_safe_json(&data), 1))
+    Ok(render_with_pictures(runs, &data))
+}
+
+/// Keep large base64 strings out of the report's JSON serialization and
+/// parsing. Only verified runs with local files can supply image bytes.
+/// Budget for two 4K poses on each side of an A/B comparison.
+fn render_with_pictures(runs: &[ReportRun], data: &Value) -> String {
+    use base64::Engine;
+    let (before, after) = TEMPLATE.split_once("<!--PROOF_PNGS-->").expect("snapshot slot");
+    let mut html = before.to_owned();
+    let mut budget = 100_000_000usize;
+    for (row, run) in runs.iter().enumerate() {
+        let Some(dir) = run.snapshot_dir.as_deref().filter(|_| run.verified == Some(true)) else {
+            continue;
+        };
+        let Some(record) = crate::report::SnapshotsRecord::from_json(&run.doc["snapshots"]) else {
+            continue;
+        };
+        for (slot, item) in record.items.iter().take(2).enumerate() {
+            if budget == 0 {
+                break;
+            }
+            if let Ok(bytes) = crate::verify::snapshot_png(dir, item)
+                && bytes.len() <= budget
+            {
+                budget -= bytes.len();
+                html.push_str(&format!(r#"<span id="proof-{row}-{slot}">"#));
+                base64::engine::general_purpose::STANDARD.encode_string(bytes, &mut html);
+                html.push_str("</span>");
+            }
+        }
+    }
+    html.push_str(&after.replacen(DATA_MARKER, &script_safe_json(data), 1));
+    html
 }
 
 #[cfg(test)]
@@ -720,6 +757,7 @@ mod tests {
             doc: rep.to_json(&Config::default()),
             frames,
             verified: Some(true),
+            snapshot_dir: None,
             collectors: Vec::new(),
         }
     }
@@ -792,6 +830,7 @@ mod tests {
                 doc: rep.to_json(&c),
                 frames: Vec::new(),
                 verified: None,
+                snapshot_dir: None,
                 collectors: Vec::new(),
             }
         };
@@ -825,6 +864,7 @@ mod tests {
                 doc: rep.to_json(&c),
                 frames: Vec::new(),
                 verified: None,
+                snapshot_dir: None,
                 collectors: Vec::new(),
             }
         };
@@ -869,6 +909,7 @@ mod tests {
                 doc: rep.to_json(&Config::default()),
                 frames: Vec::new(),
                 verified: None,
+                snapshot_dir: None,
                 collectors: Vec::new(),
             }
         };
@@ -1275,6 +1316,7 @@ mod tests {
                 doc: rep.to_json(&Config::default()),
                 frames: Vec::new(),
                 verified: Some(true),
+                snapshot_dir: None,
                 collectors: Vec::new(),
             }
         };

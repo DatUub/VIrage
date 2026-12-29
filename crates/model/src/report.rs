@@ -416,6 +416,9 @@ pub struct SnapshotEntry {
     pub sha256: String,
     pub width: u32,
     pub height: u32,
+    pub render: Option<[u32; 2]>,
+    pub bytes: Option<u64>,
+    pub send_first: bool,
 }
 
 impl SnapshotEntry {
@@ -427,11 +430,26 @@ impl SnapshotEntry {
             "sha256": self.sha256,
             "width": self.width,
             "height": self.height,
+            "render": self.render,
+            "bytes": self.bytes,
+            "send_first": self.send_first,
         })
     }
 
     pub fn from_json(v: &Value) -> Option<Self> {
         Some(Self {
+            render: match v.get("render") {
+                None | Some(Value::Null) => None,
+                Some(size) => Some(serde_json::from_value(size.clone()).ok()?),
+            },
+            bytes: match v.get("bytes") {
+                None | Some(Value::Null) => None,
+                Some(n) => Some(n.as_u64()?),
+            },
+            send_first: match v.get("send_first") {
+                None => false,
+                Some(x) => x.as_bool()?,
+            },
             pose_index: u32::try_from(v.get("pose_index")?.as_u64()?).ok()?,
             t_s: v.get("t_s")?.as_f64()?,
             file: v.get("file")?.as_str()?.to_owned(),
@@ -852,6 +870,17 @@ pub fn measurement_json() -> Value {
 /// Plain-language definitions of every derived number (part of each run
 /// document, so a result can be interpreted without this source code).
 pub fn definitions_json() -> Value {
+    definitions_for(false)
+}
+
+pub(crate) const PORTWATCH_RT_RULE: &str = ", directional and local RT shadows Ultra on Series X or Low on Series S";
+
+pub(crate) fn definitions_for(portwatch: bool) -> Value {
+    let rules = if portwatch {
+        format!("output and render sizes, base profile{PORTWATCH_RT_RULE}, motion blur off, frame generation measured off or explicitly unverified")
+    } else {
+        "output size, base profile, motion blur off, frame generation measured off".to_owned()
+    };
     json!({
         "native_engine_fps": "Engine frames per second measured inside the title: one QPC sample per engine frame at camManager::CommitRenderedFrame. Frames inserted after the engine (driver, upscaler or port frame generation) are not counted. Same value as avg_fps.",
         "percentiles": "p50/p95/p99/p99_9_ms: nearest-rank percentile sorted[round((n-1)*p)] of the frame times sorted ascending; round() rounds halves away from zero.",
@@ -879,7 +908,7 @@ pub fn definitions_json() -> Value {
         "upscalers": "Upscaler runtimes loaded inside the title's own process, probed strictly by fixed known DLL names (DLSS/Streamline, FSR, XeSS) via GetModuleHandleW with no module enumeration and no foreign process access. A loaded runtime is not proof of use: titles and ports load some of them without using them (#99); the port's settings say which upscaler is in use. Shown next to the settings seal; null when not probed.",
         "snapshots": "Non-invasive post-run verification PNG snapshots captured after the measured window closes (never inside the measured frames and without hooking DXGI/D3D12) at fixed route poses, with SHA-256 hashes verified by VIrage-App verify. null when not recorded.",
         "frame_generation": format!("Present_Start events (IDs 42/55) of the Microsoft-Windows-DXGI ETW provider for this process only, counted in the measured QPC window on the busiest swap chain, divided by the title frames of the window (CSV rows). ratio >= {} = generated pictures (fg_detected), multiplier_est = round(ratio). No hook, no DXGI object of the title is touched. Needs a member of 'Performance Log Users' or an administrator; otherwise status = unavailable.", framegen::FG_RATIO_THRESHOLD),
-        "settings": "The title's settings, only read (never written), at the start and at the end of the measurement: the 117 members of the reflected graphics/advanced/video structures of the settings manager's current block, its base profile (Series S / Series X), the applied output size and scaling mode and the final render size. fingerprint = SHA-256 of 'benchflight.settings.v1\\n' + the canonical JSON of the base profile and every member except display calibration (HDR brightness, black level, gamma) and the adapter/monitor choice. seal: VALIDATED \u{b7} <PRESET> when the run meets config.preset (output size, base profile, motion blur off, frame generation measured off, a valid prewarm run with the same fingerprint, settings applied and unchanged during the run, a valid run); CUSTOM (NON-COMPLIANT: <reasons>) when it does not; CUSTOM / UNRANKED without a preset; NOT RATED (prewarm run) for the prewarm run.",
+        "settings": format!("The title's settings, only read (never written), at the start and at the end of the measurement: the 117 members of the reflected graphics/advanced/video structures of the settings manager's current block, its base profile (Series S / Series X), the applied output size and scaling mode and the final render size. fingerprint = SHA-256 of 'benchflight.settings.v1\\n' + the canonical JSON of the base profile and every member except display calibration (HDR brightness, black level, gamma) and the adapter/monitor choice. seal: VALIDATED \u{b7} <PRESET> when the run meets config.preset ({rules}, a valid prewarm run with the same fingerprint, settings applied and unchanged during the run, a valid run); CUSTOM (NON-COMPLIANT: <reasons>) when it does not; CUSTOM / UNRANKED without a preset; NOT RATED (prewarm run) for the prewarm run."),
         "background": background_definition(background::COLUMNS.len()),
     })
 }
@@ -1091,7 +1120,7 @@ impl RunReport {
             },
             "upscalers": self.upscalers.as_ref().map_or(Value::Null, UpscalerRecord::to_json),
             "snapshots": self.snapshots.as_ref().map_or(Value::Null, SnapshotsRecord::to_json),
-            "definitions": definitions_json(),
+            "definitions": definitions_for(config.preset.is_portwatch()),
             "notes": self.notes,
             "integrity": {
                 "mod_sha256": self.integrity.mod_sha256,
@@ -1264,6 +1293,17 @@ impl RunReport {
                 sn.status,
                 sn.items.len()
             );
+            for picture in &sn.items {
+                if let Ok(end) = &self.settings.end && end.output != [picture.width, picture.height] {
+                    t += &format!(
+                        "{} captures a {}x{} window, game output {}x{}\n",
+                        picture.file, picture.width, picture.height, end.output[0], end.output[1]
+                    );
+                }
+                if picture.send_first {
+                    t += &format!("Send first: {} ({}x{})\n", picture.file, picture.width, picture.height);
+                }
+            }
         }
         match &self.background {
             Some(b) => {
@@ -2701,6 +2741,7 @@ pub(crate) mod tests {
                 sha256: "a".repeat(64),
                 width: 640,
                 height: 360,
+                ..SnapshotEntry::default()
             }],
         });
         let doc = rep.to_json(&c);

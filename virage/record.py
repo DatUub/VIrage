@@ -21,6 +21,7 @@ from uuid import uuid4
 
 from virage.inject import inject, pe_identity, title_code_running
 from virage.track_config import camera_path_csv, include_path, read_track
+from virage.tree import ProcessTree, module_loaded
 
 # True in virage.exe, the runner packaged with its own Python.
 PACKAGED = getattr(sys, "frozen", False)
@@ -118,6 +119,11 @@ def port_log_path(victory_log):
 # virage.dll writes virage-loaded.txt in the run as soon as it loads: without it after this
 # long, neither the runner nor the port loaded it.
 HOOK_TIMEOUT_SECONDS = 90
+# Longest wait for a port to start its engine again after the title ended early: the new
+# engine gets as long as the first one to have virage.dll in it.
+RESTART_SECONDS = HOOK_TIMEOUT_SECONDS
+# Longest wait for a launcher to end by itself once the title is done.
+LAUNCHER_END_SECONDS = 10
 TRACKS = ROOT / "tracks"
 
 # Process exit codes and `run.json` `failure.code` values. Hosts rely on them:
@@ -228,7 +234,11 @@ class LoadMonitor:
     SAMPLE_SECONDS = 12
     STARTUP_SAMPLE_SECONDS = 300
     INTERVAL_MS = 1000
+    # Shortest time between two restarts for processes the game starts during the run.
+    EXCLUDE_SECONDS = 5
     started = False
+    # The game's processes the stream leaves out.
+    excluded = ()
 
     def __init__(self, log_file, errors, runner):
         self.log_file = log_file
@@ -256,6 +266,7 @@ class LoadMonitor:
     def exclude(self, *pids):
         """Restart the stream so `pids` (the game) count in no total from now on."""
         terminate(self.process)
+        self.excluded = pids
         self.start(*pids)
 
     @staticmethod
@@ -306,6 +317,8 @@ class LoadMonitor:
             "ram_other_mib": data.get("ram_other_mib"),
             "process_count": data.get("process_count"),
         }
+        if self.excluded:
+            entry["game_pids"] = sorted(self.excluded)
         self.log_file.write(json.dumps(entry) + "\n")
         self.log_file.flush()
         return entry
@@ -434,9 +447,79 @@ def run_documents(series):
     return sorted(series.glob("pass_*/run_*.json")) or sorted(series.glob("run_*.json"))
 
 
-def wait_for_session(game, run, args, passes, monitor, report):
+class GameEnd:
+    """Tells when the game has ended, and with which exit code.
+
+    The process that runs the title decides, whichever process of the port that is: the
+    started one may be a launcher that ends once the engine runs, or stays open after it,
+    or an engine that starts itself again in a new process and ends.
+    """
+
+    def __init__(self, game, tree=None, injector=None):
+        self.game = game
+        self.tree = tree
+        self.injector = injector
+        # What the end waits for, and since when (`waited`).
+        self.waiting_for = self.since = None
+
+    def waited(self, what):
+        """How long the end has waited for `what`, in seconds."""
+        if what != self.waiting_for:
+            self.waiting_for, self.since = what, time.monotonic()
+        return time.monotonic() - self.since
+
+    def engine_may_come(self):
+        """Whether a process of the port is left that could still run the title."""
+        self.tree.refresh()
+        live = {member["pid"] for member in self.tree.live()} - {self.game.pid}
+        return bool(live and live - self.tree.other_programs())
+
+    def exit_code(self, finished):
+        """The game's exit code, or None while it runs. `finished`: every pass has its run
+        document, so there is nothing left to fly."""
+        started = self.game.poll()
+        if self.tree is None:
+            return started
+        titles = list(self.injector.titles) if self.injector is not None else []
+        if not titles:
+            # No process was seen running the title: a launcher's engine is still starting,
+            # or the runner cannot tell which process it is.
+            if started is None or started:
+                return started
+            if self.engine_may_come() and (
+                not finished or self.waited("the last document") < LAUNCHER_END_SECONDS
+            ):
+                return None
+            code = self.tree.last_exit_code() or 0
+            # With every document there, only the DLL's own codes say more: what ended last
+            # may be any helper of the port.
+            return 0 if finished and code not in GAME_EXIT_FAILURES else code
+        if not all(self.tree.ended(title) for title in titles):
+            return None
+        code = self.tree.exit_code(titles[-1])
+        if code is None:
+            code = started or 0
+        waited = self.waited(f"title process {len(titles)}")
+        if code in GAME_EXIT_FAILURES or (code == 0 and finished):
+            # The DLL ended the game. A launcher may still tidy up after it.
+            if started is None and waited < LAUNCHER_END_SECONDS:
+                return None
+        elif started is None or (code == 0 and self.engine_may_come()):
+            # Ended early: the port may be starting the engine again.
+            if waited < RESTART_SECONDS:
+                return None
+        return code
+
+
+def wait_for_session(game, run, args, passes, monitor, report, tree=None, injector=None):
     """Follow the game until the VIrage DLL ends it after the last pass; returns the
-    background load samples taken meanwhile."""
+    background load samples taken meanwhile. One that may hold load of the game's own, and
+    so says nothing about other programs, is marked `unclear`.
+
+    `tree` holds the game's processes, left out of the background load; `injector` follows
+    them to the one that runs the title.
+    """
+    end = GameEnd(game, tree, injector)
     series = run / SESSION_DIR
     samples = []
     saves = SaveWatch(run / "victory.log")
@@ -445,10 +528,23 @@ def wait_for_session(game, run, args, passes, monitor, report):
     deadline = time.monotonic() + args.startup_timeout
     last_sample = time.monotonic()
     seen = 0
+    # The game's processes noticed so far, and those the load stream leaves out.
+    known = live = left_out = {game.pid} if tree is not None else set()
+    next_exclude = 0
+    # Processes virage.dll had gone into when the first pass was recorded.
+    loads = None
     while True:
+        if injector is not None and injector.error is not None:
+            raise RunFailure("hook_not_loaded", str(injector.error))
+        # Before the documents: a game that has ended writes no more of them.
+        ended_with = end.exit_code(finished=seen == len(passes))
+        exited = ended_with is not None
         if hook_deadline and (run / "virage-loaded.txt").is_file():
             hook_deadline = None
-        elif hook_deadline and time.monotonic() >= hook_deadline and game.poll() is None:
+            if injector is not None and not seen:
+                # The time before the title's code runs is not the first pass's.
+                deadline = time.monotonic() + args.startup_timeout
+        elif hook_deadline and time.monotonic() >= hook_deadline and not exited:
             raise RunFailure(
                 "hook_not_loaded",
                 f"the VIrage DLL did not load into the port: no virage-loaded.txt after "
@@ -456,7 +552,6 @@ def wait_for_session(game, run, args, passes, monitor, report):
                 "--mods-dir; if it reads a DLL list from another variable, pass "
                 "--load-dlls-env.",
             )
-        exited = game.poll() is not None
         documents = run_documents(series)
         for index in range(seen + 1, len(documents) + 1):
             print(f"Pass {index}/{len(passes)} recorded", flush=True)
@@ -466,6 +561,16 @@ def wait_for_session(game, run, args, passes, monitor, report):
                 last_sample = time.monotonic()
             seen = len(documents)
             deadline = time.monotonic()
+        if injector is not None and seen:
+            if loads is None:
+                loads = len(injector.targets)
+            elif len(injector.targets) > loads and not exited:
+                # The new process flies the track from its first pass again, over the
+                # documents already written.
+                raise RunFailure(
+                    "scenario_mismatch",
+                    f"The game started again in a new process after pass {seen} of {len(passes)}",
+                )
         budget = PASS_TRANSITION_SECONDS
         if seen < len(passes):
             budget += passes[seen].seconds
@@ -480,18 +585,18 @@ def wait_for_session(game, run, args, passes, monitor, report):
                 f"Timed out waiting for {waiting}; see {SESSION_DIR}/ and victory.log",
             )
         if exited:
-            if game.returncode == 0:
+            if ended_with == 0:
                 return samples
-            if code := GAME_EXIT_FAILURES.get(game.returncode):
+            if code := GAME_EXIT_FAILURES.get(ended_with):
                 raise RunFailure(
                     code,
-                    f"the VIrage DLL ended the run with {code} ({game.returncode})",
-                    game_exit_code=game.returncode,
+                    f"the VIrage DLL ended the run with {code} ({ended_with})",
+                    game_exit_code=ended_with,
                 )
             raise RunFailure(
                 "game_exited",
-                f"The game exited during the run ({game.returncode})",
-                game_exit_code=game.returncode,
+                f"The game exited during the run ({ended_with})",
+                game_exit_code=ended_with,
             )
         if failure := saves.failure():
             report["save_failure"] = failure
@@ -507,8 +612,27 @@ def wait_for_session(game, run, args, passes, monitor, report):
             raise RunFailure("tooling", "Windows load counters stopped responding")
         sample = monitor.sample(phase, args, wait=min(1, remaining))
         if sample is not None:
-            samples.append(sample)
             last_sample = time.monotonic()
+        unclear = False
+        if tree is not None:
+            tree.refresh()
+            members, before = tree.pids(), live
+            live = {member["pid"] for member in tree.live()}
+            # The game's processes the stream may have counted since the last look. Their
+            # load only adds to a sample: one below the limits is good all the same, one
+            # above them says nothing about other programs.
+            unclear = bool((members - known | before | live) - left_out)
+            known = members
+            # A process seen at two looks stays for a while: the stream restarts without
+            # it. One that is gone by then is not worth the samples a restart costs.
+            if (before & live) - left_out and time.monotonic() >= next_exclude:
+                monitor.exclude(*sorted(live))
+                left_out = live
+                next_exclude = time.monotonic() + monitor.EXCLUDE_SECONDS
+        if sample is not None:
+            if unclear and sample["overloaded"]:
+                sample["unclear"] = True
+            samples.append(sample)
 
 
 def document_pass(document):
@@ -522,8 +646,8 @@ def document_pass(document):
 
 def read_documents(run, report, samples):
     """Fill each pass of `report` from its run document: window, summary and status. A pass
-    with background load in its window is contaminated; one whose document is not that pass
-    of the track fails with `mismatch`."""
+    with background load in its window, or with too few samples to tell, is contaminated;
+    one whose document is not that pass of the track fails with `mismatch`."""
     count = len(report["passes"])
     for entry, path in zip(report["passes"], run_documents(run / SESSION_DIR), strict=False):
         document = json.loads(path.read_text(encoding="utf-8"))
@@ -552,10 +676,18 @@ def read_documents(run, report, samples):
                 invalid_reason=document.get("invalid_reason") or "no measurement window",
             )
             continue
-        disturbed = any(
-            sample.get("overloaded") and begin <= sample["qpc_ns"] < end for sample in samples
-        )
-        entry["status"] = "contaminated" if disturbed else "complete"
+        within = [sample for sample in samples if begin <= sample["qpc_ns"] < end]
+        usable = [sample for sample in within if not sample.get("unclear")]
+        unclear = len(within) - len(usable)
+        entry["load_samples"] = {"usable": len(usable), "unclear": unclear}
+        disturbed = any(sample.get("overloaded") for sample in usable)
+        entry["status"] = "contaminated" if disturbed or unclear > len(usable) else "complete"
+        if unclear > len(usable):
+            report.setdefault(
+                "reason",
+                f"Pass {entry['index']}: only {len(usable)} of {len(within)} load samples tell "
+                "the port's own load from other programs', as it kept starting processes",
+            )
     finished = [entry for entry in report["passes"] if "summary" in entry]
     if not finished:
         return
@@ -575,33 +707,92 @@ def read_documents(run, report, samples):
     report["summary"] = summary
 
 
-def inject_when_needed(game, run, dll, game_exe):
-    """Loads virage.dll into the port unless the port loads it itself; returns how it got in.
+class Injector(threading.Thread):
+    """Loads virage.dll into each process of the game's tree that runs the title's code.
 
     A port that loads it from its DLL list calls it once the title is mapped and before the
-    title's code runs (virage-loaded.txt appears). So the runner waits for one of the two:
-    that call, or a thread running the title's code, and only injects in the second case.
-    Injecting earlier, before the port set the title up, crashed the game deep in a full
-    bench (a stack overflow in the fast drive), while the port's own load did not.
+    title's code runs. So the runner waits until a thread runs the title's code, and injects
+    only into a process that does not hold virage.dll by then. Injecting earlier, before
+    the port set the title up, crashed the game deep in a full bench (a stack overflow in
+    the fast drive), while the port's own load did not.
+
+    The title need not run in the process the runner started: a launcher may start the
+    engine as a child, and an engine may start itself again in a new process. So every
+    process of the tree (`ProcessTree`) is watched, for the whole session.
+
+    Without a `dll` it loads nothing and only notes the process the port loaded virage.dll
+    into: the end of the run depends on it (`GameEnd`).
     """
-    with game_exe.open("rb") as file:
-        identity = pe_identity(file.read(0x1000))
-    marker = run / "virage-loaded.txt"
-    deadline = time.monotonic() + HOOK_TIMEOUT_SECONDS
-    while time.monotonic() < deadline and game.poll() is None:
-        if marker.exists():
-            return "port"
-        if title_code_running(game.pid, identity):
-            if marker.exists():
-                return "port"
-            try:
-                inject(game.pid, str(dll))
-            except OSError as error:
-                raise RunFailure("hook_not_loaded", str(error)) from error
+
+    FAST_SECONDS = 0.02
+    # Once virage.dll is in the game: a pass may be measured from then on.
+    SLOW_SECONDS = 0.25
+
+    def __init__(self, tree, dll, identity, marker):
+        super().__init__(daemon=True, name="virage-injector")
+        self.tree = tree
+        self.dll = dll and str(dll)
+        self.identity = identity
+        self.marker = marker
+        # The processes virage.dll went into, or was found in, in order.
+        self.targets = []
+        # The same processes, as the tree gave them.
+        self.titles = []
+        self.error = None
+        self._done = set()
+        self._halt = threading.Event()
+
+    def stop(self):
+        self._halt.set()
+        if self.is_alive():
+            self.join(timeout=5)
+
+    def outcome(self):
+        """For run.json launch.inject: injected, port (it loaded virage.dll), or none."""
+        hows = {target["how"] for target in self.targets}
+        if "injected" in hows:
             return "injected"
-        time.sleep(0.02)
-    # The game may also end before this loop looks again: the port loaded the DLL then too.
-    return "port" if marker.exists() else "none"
+        return "port" if hows or self.marker.exists() else "none"
+
+    def runs_title(self, pid):
+        """Whether process `pid` runs the title: its code does, or virage.dll is in it."""
+        if self.dll and title_code_running(pid, self.identity):
+            return True
+        # Not looked at while a process that runs the title lives: a pass may be measured.
+        return (
+            self.marker.exists()
+            and all(self.tree.ended(title) for title in self.titles)
+            and bool(module_loaded(pid, "virage.dll"))
+        )
+
+    def run(self):
+        started = time.monotonic()
+        while not self._halt.is_set():
+            try:
+                self.tree.refresh()
+                for member in self.tree.live():
+                    key = (member["pid"], member["created"])
+                    if key in self._done or not self.runs_title(member["pid"]):
+                        continue
+                    self._done.add(key)
+                    loaded = module_loaded(member["pid"], "virage.dll")
+                    if loaded is None:
+                        # Unknown: the marker tells, until the runner loaded the DLL itself.
+                        loaded = self.marker.exists() and self.outcome() != "injected"
+                    if not loaded and self.dll:
+                        inject(member["pid"], self.dll)
+                    self.targets.append(
+                        {
+                            "pid": member["pid"],
+                            "how": "port" if loaded else "injected",
+                            "after_s": round(time.monotonic() - started, 3),
+                        }
+                    )
+                    self.titles.append(member)
+            except OSError as error:
+                self.error = error
+                return
+            self._halt.wait(self.SLOW_SECONDS if self.targets else self.FAST_SECONDS)
 
 
 def run_wpr(instance, *arguments, timeout):
@@ -785,7 +976,7 @@ def record(args, passes):
         load_dlls_env=load_dlls_env, env_prefix=env_prefixes, subcommand=subcommand
     )
     save_report(report_path, report)
-    game = monitor = log_dir = None
+    game = monitor = log_dir = tree = injector = None
     added = []
     samples = []
     try:
@@ -911,11 +1102,17 @@ def record(args, passes):
             game = subprocess.Popen(
                 command, env=environment, cwd=run, stdout=game_log, stderr=subprocess.STDOUT
             )
+            # The game's processes: the one started here and all it starts in turn.
+            tree = ProcessTree(game.pid, executable.parent)
             # From here on the game's own load is not background load.
             monitor.exclude(game.pid)
-            if inject_dll:
-                report["launch"]["inject"] = inject_when_needed(game, run, run_dll, game_exe)
-            samples = wait_for_session(game, run, args, passes, monitor, report)
+            with game_exe.open("rb") as file:
+                identity = pe_identity(file.read(0x1000))
+            injector = Injector(
+                tree, run_dll if inject_dll else None, identity, run / "virage-loaded.txt"
+            )
+            injector.start()
+            samples = wait_for_session(game, run, args, passes, monitor, report, tree, injector)
             report["status"] = "complete"
     except KeyboardInterrupt:
         report.update(
@@ -925,6 +1122,17 @@ def record(args, passes):
         failure = getattr(error, "failure", {"code": "internal"})
         report.update(status="failed", reason=str(error), failure=failure)
     finally:
+        if injector is not None:
+            injector.stop()
+            if injector.dll:
+                report["launch"]["inject"] = injector.outcome()
+            report["launch"]["inject_targets"] = injector.targets
+            if injector.error is not None and report["status"] == "complete":
+                report.update(
+                    status="failed",
+                    reason=str(injector.error),
+                    failure={"code": "hook_not_loaded"},
+                )
         # First the game: until it is gone, Windows keeps the DLL and its log locked.
         for process in (game, monitor.process if monitor else None):
             try:
@@ -935,6 +1143,17 @@ def record(args, passes):
                 report.setdefault("reason", message)
                 report.setdefault("failure", {"code": "tooling"})
                 report["status"] = "failed"
+        if tree is not None:
+            # Whatever the game started and left running, except a program that is not the
+            # port's (a browser it opened a page in); then the record of what counted as
+            # the game.
+            ended, left = tree.terminate_rest(injector.titles if injector is not None else ())
+            if ended:
+                report["launch"]["ended_with_the_game"] = ended
+            if left:
+                report["launch"]["left_running"] = left
+            report["launch"]["process_tree"] = tree.describe()
+            tree.close()
         if added:
             remove_loader(mods_dir, added, report)
         if log_dir and log_dir.is_dir():

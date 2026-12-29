@@ -1449,7 +1449,9 @@
               "enum": [
                 "custom",
                 "1080p-standard",
-                "1440p-high"
+                "1440p-high",
+                "portwatch-series-x",
+                "portwatch-series-s"
               ]
             },
             "rated": {
@@ -1464,7 +1466,7 @@
         },
         "seal": {
           "type": "string",
-          "description": "VALIDATED \u00b7 1080P-STANDARD / VALIDATED \u00b7 1440P-HIGH, CUSTOM (NON-COMPLIANT: <reasons>), CUSTOM / UNRANKED (preset custom) or NOT RATED (prewarm run). Also in the CSV header (settings_seal) and the TXT summary."
+          "description": "VALIDATED \u00b7 1080P-STANDARD / VALIDATED \u00b7 1440P-HIGH / VALIDATED \u00b7 PORTWATCH-SERIES-X or PORTWATCH-SERIES-S (append FG not verified for manual review when unknown), CUSTOM (NON-COMPLIANT: <reasons>), CUSTOM / UNRANKED (preset custom) or NOT RATED (prewarm run). Also in the CSV header (settings_seal) and the TXT summary."
         }
       }
     },
@@ -1736,6 +1738,14 @@
                 "type": "integer",
                 "minimum": 1
               },
+              "render": {
+                "type": ["array", "null"],
+                "minItems": 2,
+                "maxItems": 2,
+                "items": { "type": "integer", "minimum": 0 }
+              },
+              "bytes": { "type": ["integer", "null"], "minimum": 1 },
+              "send_first": { "type": "boolean" },
               "height": {
                 "type": "integer",
                 "minimum": 1

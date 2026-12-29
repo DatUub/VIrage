@@ -4,6 +4,24 @@ Each section starts from what you see: the reason printed by `record.py`
 (also in `run.json` → `reason`) or what the game shows on screen. The exit
 codes and `failure.code` values are listed in [Failure codes](failures.md).
 
+## Logs to send with a bug report
+
+- **VIrage-App**: `VIrage-App.log` next to `VIrage-App.exe`, and a copy in
+  each series folder. When a port exits with an error, the App's log shows the
+  command it ran, the exit code and the port's last error lines (all of them in
+  `port-stderr-<step>.log` in the series folder).
+- **The VIrage DLL**: `mods\VIrage\VIrage.log` in the port's mods folder.
+- **`virage.exe`**: the run folder (`runs\<id>`), with `run.json`.
+
+## "VIrage-App: the port exited with code 2"
+
+The port printed its usage and stopped: it didn't get the command line it
+expects. Ports started directly (`larp.exe`, `vodka.exe`,
+`vodka-continued.exe` and other `vodka-*` builds, `victory.exe`, the
+Coroq and Kelvaroq engines, and `tequila.exe`) need the game: set the game folder in the App, and
+the App starts them as `run <game exe> --execute`. With a port launcher
+(`larp-launcher.exe`, `vodka-launcher.exe`), the App starts it as is.
+
 ## "Victory could not write a game save"
 
 **What you see.** The run stops with
