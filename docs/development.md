@@ -93,7 +93,10 @@ At any time after loading the DLL, a port can register `virage_set_pre_exit_call
 A release holds `virage-v<version>-win-x64.zip`, the wheel for PyPI, the sources
 of everything in them and `SHA256SUMS`. Publish the source archive with the binaries.
 
-1. Set `version` in `pyproject.toml`, run `uv lock` and merge to `main`.
+1. Set the same version in `[project]` in `pyproject.toml` and `[workspace.package]`
+   in `Cargo.toml`. Run `uv lock` and `cargo check --workspace`, then commit
+   both manifests and both lockfiles. Check that the runner, the App and the
+   mod report the same version before merging to `main`.
 2. Push the tag `v<version>` on that commit. The
    [release workflow](../.github/workflows/release.yml) runs CI, then creates a
    **draft** release with the package CI checked and a provenance attestation.
