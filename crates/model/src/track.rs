@@ -95,6 +95,10 @@ pub struct ResolvedTrack {
 
 type Res<T> = Result<T, String>;
 
+/// PortWatch accepts only the shipped seven passes, including all zone files.
+pub const REFERENCE_PATH: &str = "tracks/virage-reference.toml";
+pub const REFERENCE_SHA256: &str = "8bb86e64be52d571f7046cf4dd6a2768a941fc51b1c5cd8e7c871d387b84d2e4";
+
 /// Reads the track at `path` and every track it includes.
 pub fn resolve_track(path: &Path) -> Res<ResolvedTrack> {
     let passes = read_track(path, &Table::new(), &[])?;
