@@ -173,7 +173,7 @@ uv run --locked python record.py --track virage-reference `
 
 The port's own settings come from the environment the runner is started in; it passes them on. Prepare the port's shaders before a run, or fly a warm-up run first: pipelines built during a pass cost frame time.
 
-Frame generation is checked through DXGI's present events. A Vulkan driver that presents without DXGI sends none: `frame_generation.status` is then `unavailable`, never a guess, and the run cannot be sealed as a validated preset.
+VIrage checks frame generation through DXGI present events. If a Vulkan driver presents without DXGI, `frame_generation.status` starts with `unavailable`. Regular presets require a successful check. [PortWatch](portwatch.md) allows an otherwise compliant run to receive a seal marked `(FG not verified)`. Review that result manually. Detected frame generation always prevents a validated seal.
 
 Use `--wpr` from an administrator terminal to [capture a Windows diagnostic trace](development.md#diagnose-a-flyover-freeze).
 
