@@ -48,13 +48,15 @@ Reject mismatched builds or presets, substituted or duplicate passes, missing or
 
 ## Pictures
 
+**HDR not tested.** Screenshot colours have not been verified with HDR enabled. Use SDR for colour comparisons for now.
+
 Turn on the **port's** FPS overlay. Keep the game in front until the last pass finishes. VIrage skips a picture if the game is minimized or another window is in front during capture. Match the window to the output size when possible. Both builds request lossless PNGs after measurement at the start and midpoint of the same route, with the time and weather scheduled there. VIrage hides its own overlay. If a 4K run is displayed in a 1080p window, the PNG keeps the original 1080p pixels. The report labels the game output and the actual PNG dimensions separately. Only compare image quality at matching capture sizes. Blank or unavailable images are skipped. There is no desktop fallback.
 
 If a run reports missing pictures, the App shows a warning under the progress bar and logs how many runs were affected. Look in `mods\VIrage\VIrage.log` for the reason. A missing picture does not change the benchmark result.
 
 In the first pass, look for **Send first** in the text or HTML report, or `snapshots.items[].send_first` in JSON. Send that one original PNG separately. The selection uses the smaller available picture within [Fluxer's free 25 MB file limit](https://fluxer.com/plutonium). Keep the others or link additional messages. If the first pass has no usable image, choose one from a later pass manually. Nothing uploads automatically.
 
-Each item records the PNG size in bytes, width, height, render size when known, route time and SHA-256. For A/B inspection select matching pass folders in the App. **Actual pixels (1:1)** scrolls both sides together. The offline report embeds verified files up to 100 MB total. Keep the original run folders for additional images. Check the port overlay, HDR colours and sharpness on a real port before accepting a build.
+Each item records the PNG size in bytes, width, height, render size when known, route time and SHA-256. For A/B inspection select matching pass folders in the App. **Actual pixels (1:1)** scrolls both sides together. The offline report embeds verified files up to 100 MB total. Keep the original run folders for additional images. Check the port overlay and sharpness on a real port.
 
 ## Offline import examples
 
