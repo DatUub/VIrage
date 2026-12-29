@@ -288,6 +288,14 @@ footer .mark .url { color: var(--text-primary); font-weight: 600; margin-left: 1
   .grid2 { grid-template-columns: 1fr; }
   dl.defs { grid-template-columns: 1fr; }
 }
+#proof-view { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 14px; }
+#proof-view figure { margin: 12px 0 0; min-width: 0; }
+#proof-view figcaption { margin-bottom: 8px; overflow-wrap: anywhere; }
+#proof-view code { margin-inline-start: 5px; font-size: 12px; }
+.proof-pane { max-height: 74vh; overflow: auto; border-radius: 6px; background: #101114; }
+.proof-pane img { display: block; width: 100%; }
+#proof-view.actual img { width: auto; max-width: none; }
+@media (max-width: 640px) { #proof-view { grid-auto-flow: row; } }
 </style>
 </head>
 <body class="viz-root">
@@ -345,6 +353,13 @@ footer .mark .url { color: var(--text-primary); font-weight: 600; margin-left: 1
     <button type="button" id="open-advanced">Open Advanced View</button>
   </div>
   <div class="controls adv-only" id="controls" hidden></div>
+  <section class="card" id="proof-card" hidden>
+    <h2>Post-run pictures</h2>
+    <label>Camera position <select id="proof-pose"></select></label>
+    <button type="button" id="proof-zoom" aria-pressed="false">Actual pixels (1:1)</button>
+    <p class="hint">The PNG keeps the original game window pixels. Scroll either picture at 1:1 to inspect the same area on both sides.</p>
+    <div id="proof-view"></div>
+  </section>
   <section class="card adv-only" hidden>
     <h2>Frame times (ms)</h2>
     <p class="hint">One point per native engine frame. Drag to zoom, double-click or Esc to reset. With the chart focused: arrow keys move the cursor, + / - zoom. Markers #1-#3 are the worst spikes.</p>
@@ -389,6 +404,7 @@ footer .mark .url { color: var(--text-primary); font-weight: 600; margin-left: 1
   <footer id="footer"><span class="about" id="about"></span><span class="mark" id="mark"></span></footer>
 </main>
 <div id="tip" class="tip" hidden></div>
+<div hidden><!--PROOF_PNGS--></div>
 <script type="application/json" id="bf-data">@@BENCHFLIGHT_DATA@@</script>
 <script>
 (function () {
@@ -1382,6 +1398,77 @@ footer .mark .url { color: var(--text-primary); font-weight: 600; margin-left: 1
     t.append(body);
     document.getElementById('runs').replaceChildren(t);
   }
+  function buildPictures() {
+    const card = document.getElementById('proof-card');
+    const view = document.getElementById('proof-view');
+    const poses = document.getElementById('proof-pose');
+    const zoom = document.getElementById('proof-zoom');
+    const entries = new Map();
+    RUNS.forEach(function (r, row) {
+      if (!r.snapshots || r.prewarm) return;
+      r.snapshots.items.slice(0, 2).forEach(function (item, slot) {
+        const key = r.route_sha + '/' + r.index + '/' + item.pose_index + '/' + item.t_s;
+        if (!entries.has(key)) {
+          entries.set(key, []);
+          poses.append(el('option', { value: key, text: r.route + ' · Run ' + r.index +
+            ' · ' + fmt(item.t_s, 1) + ' s' }));
+        }
+        entries.get(key).push({ r, item, node: document.getElementById('proof-' + row + '-' + slot) });
+      });
+    });
+    if (!entries.size) return;
+    card.hidden = false;
+    function draw() {
+      view.replaceChildren();
+      const panes = [];
+      for (const x of entries.get(poses.value) || []) {
+        const i = x.item;
+        const figure = el('figure');
+        const output = x.r.game_output;
+        const known = Array.isArray(output) && output.length === 2 && output.every(n => Number.isInteger(n) && n > 0);
+        const mismatch = known && (i.width !== output[0] || i.height !== output[1]);
+        const sizes = [];
+        if (i.render) sizes.push('Render ' + i.render.join('×'));
+        if (known) sizes.push('Output ' + output.join('×'));
+        sizes.push('PNG ' + i.width + '×' + i.height);
+        const weight = i.bytes ? ' · ' + fmt(i.bytes / 1000000, 2) + ' MB' : '';
+        figure.append(el('figcaption', null, el('strong', { text: sideName(x.r.group) }),
+          el('div', { class: 'hint', text: sizes.join(' · ') + weight }),
+          mismatch ? el('span', { class: 'chip', text: 'Capture differs from game output' }) : null,
+          i.send_first && x.node ? el('span', { class: 'chip', text: 'Send first' }) : null,
+          el('code', { text: i.file })));
+        if (x.node) {
+          const pane = el('div', { class: 'proof-pane', tabindex: '0' });
+          const img = el('img', { alt: sideName(x.r.group) + ' · ' + i.file });
+          img.src = 'data:image/png;base64,' + x.node.textContent;
+          pane.append(img);
+          panes.push(pane);
+          figure.append(pane);
+        } else {
+          figure.append(el('p', { class: 'hint', text: 'Image unavailable. Check the original folder and verifier.' }));
+        }
+        view.append(figure);
+      }
+      for (const pane of panes) {
+        pane.addEventListener('scroll', function () {
+          for (const peer of panes) if (peer !== pane) {
+            const dx = pane.scrollWidth - pane.clientWidth;
+            const dy = pane.scrollHeight - pane.clientHeight;
+            if (dx > 0) peer.scrollLeft = Math.round(pane.scrollLeft / dx * (peer.scrollWidth - peer.clientWidth));
+            if (dy > 0) peer.scrollTop = Math.round(pane.scrollTop / dy * (peer.scrollHeight - peer.clientHeight));
+          }
+        });
+      }
+    }
+    poses.addEventListener('change', draw);
+    zoom.addEventListener('click', function () {
+      const actual = view.classList.toggle('actual');
+      zoom.textContent = actual ? 'Fit to view' : 'Actual pixels (1:1)';
+      zoom.setAttribute('aria-pressed', String(actual));
+    });
+    draw();
+  }
+
   function buildPasses() {
     const card = document.getElementById('passes-card');
     const rows = [];
@@ -1820,6 +1907,7 @@ footer .mark .url { color: var(--text-primary); font-weight: 600; margin-left: 1
   }
 
   buildControls();
+  buildPictures();
   buildPasses();
   buildCollectors();
   buildRuns();

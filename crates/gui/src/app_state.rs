@@ -230,6 +230,7 @@ impl RunSettings {
     pub fn apply_preset(&mut self) {
         if self.preset.is_portwatch() {
             self.route = virage_model::track::REFERENCE_PATH.to_owned();
+            self.proof_screenshots = true;
             self.measured_runs = 1;
             self.prewarm_first = true;
             self.run_mode = RunMode::SameSession;
@@ -239,6 +240,7 @@ impl RunSettings {
     pub fn select_preset(&mut self, next: Preset) {
         if self.preset.is_portwatch() && !next.is_portwatch() {
             self.route = Self::default().route;
+            self.proof_screenshots = false;
         }
         self.preset = next;
         self.apply_preset();

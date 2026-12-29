@@ -416,6 +416,9 @@ pub struct SnapshotEntry {
     pub sha256: String,
     pub width: u32,
     pub height: u32,
+    pub render: Option<[u32; 2]>,
+    pub bytes: Option<u64>,
+    pub send_first: bool,
 }
 
 impl SnapshotEntry {
@@ -427,11 +430,26 @@ impl SnapshotEntry {
             "sha256": self.sha256,
             "width": self.width,
             "height": self.height,
+            "render": self.render,
+            "bytes": self.bytes,
+            "send_first": self.send_first,
         })
     }
 
     pub fn from_json(v: &Value) -> Option<Self> {
         Some(Self {
+            render: match v.get("render") {
+                None | Some(Value::Null) => None,
+                Some(size) => Some(serde_json::from_value(size.clone()).ok()?),
+            },
+            bytes: match v.get("bytes") {
+                None | Some(Value::Null) => None,
+                Some(n) => Some(n.as_u64()?),
+            },
+            send_first: match v.get("send_first") {
+                None => false,
+                Some(x) => x.as_bool()?,
+            },
             pose_index: u32::try_from(v.get("pose_index")?.as_u64()?).ok()?,
             t_s: v.get("t_s")?.as_f64()?,
             file: v.get("file")?.as_str()?.to_owned(),
@@ -1275,6 +1293,17 @@ impl RunReport {
                 sn.status,
                 sn.items.len()
             );
+            for picture in &sn.items {
+                if let Ok(end) = &self.settings.end && end.output != [picture.width, picture.height] {
+                    t += &format!(
+                        "{} captures a {}x{} window, game output {}x{}\n",
+                        picture.file, picture.width, picture.height, end.output[0], end.output[1]
+                    );
+                }
+                if picture.send_first {
+                    t += &format!("Send first: {} ({}x{})\n", picture.file, picture.width, picture.height);
+                }
+            }
         }
         match &self.background {
             Some(b) => {
@@ -2712,6 +2741,7 @@ pub(crate) mod tests {
                 sha256: "a".repeat(64),
                 width: 640,
                 height: 360,
+                ..SnapshotEntry::default()
             }],
         });
         let doc = rep.to_json(&c);

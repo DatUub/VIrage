@@ -1066,6 +1066,42 @@ fn check_upscalers(v: &mut Verification, doc: &Value) {
     }
 }
 
+/// Verify files again at embedding time. Apply the limit to the read itself
+/// as well as the metadata so a growing file cannot exhaust memory.
+pub(crate) fn snapshot_png(dir: &std::path::Path, item: &crate::report::SnapshotEntry) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    const MAX_BYTES: u64 = 32 * 1024 * 1024;
+    let name = &item.file;
+    if !crate::report::valid_snapshot_filename(name) {
+        return Err(format!("unsafe snapshot filename '{name}'"));
+    }
+    let path = dir.join(name);
+    let meta = path.symlink_metadata().map_err(|_| format!("{name} missing"))?;
+    if !meta.file_type().is_file() {
+        return Err(format!("{name} is not a regular file"));
+    }
+    if meta.len() > MAX_BYTES {
+        return Err(format!("{name} exceeds 32 MiB snapshot limit"));
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(&path)
+        .and_then(|f| f.take(MAX_BYTES + 1).read_to_end(&mut bytes))
+        .map_err(|_| format!("{name} unreadable"))?;
+    if bytes.len() as u64 > MAX_BYTES || item.bytes.is_some_and(|n| n != bytes.len() as u64) {
+        return Err(format!("{name} unexpected file size"));
+    }
+    if !sha256_hex(&bytes).eq_ignore_ascii_case(&item.sha256) {
+        return Err(format!("{name} hash mismatch"));
+    }
+    if !bytes.starts_with(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR") || bytes.len() < 33
+        || bytes[16..20] != item.width.to_be_bytes() || bytes[20..24] != item.height.to_be_bytes()
+        || u64::from(item.width) * u64::from(item.height) > 4096 * 2160
+    {
+        return Err(format!("{name} invalid PNG header or dimensions"));
+    }
+    Ok(bytes)
+}
+
 fn check_snapshots(v: &mut Verification, doc: &Value, dir: Option<&std::path::Path>) {
     let Some(sn) = doc.get("snapshots").filter(|x| !x.is_null()) else {
         return;
@@ -1085,37 +1121,15 @@ fn check_snapshots(v: &mut Verification, doc: &Value, dir: Option<&std::path::Pa
         );
         return;
     };
-    // Cap snapshot file reads at 16 MiB and refuse symlinks / non-regular files
-    // (matching `collectors.rs`) so verification cannot be used as a hash oracle
-    // or OOM vector.
-    const MAX_SNAPSHOT_BYTES: u64 = 16 * 1024 * 1024;
     let mut bad = Vec::new();
     for item in &rec.items {
-        if !crate::report::valid_snapshot_filename(&item.file) {
-            bad.push(format!("unsafe snapshot filename '{}'", item.file));
-            continue;
+        if let Some(size) = item.render
+            && doc.pointer("/settings/end/applied/render") != Some(&json!(size))
+        {
+            bad.push(format!("{} render size differs from the end of measurement", item.file));
         }
-        let path = dir.join(&item.file);
-        let Ok(meta) = std::fs::symlink_metadata(&path) else {
-            bad.push(format!("{} missing", item.file));
-            continue;
-        };
-        if !meta.file_type().is_file() {
-            bad.push(format!("{} is not a regular file", item.file));
-            continue;
-        }
-        if meta.len() > MAX_SNAPSHOT_BYTES {
-            bad.push(format!("{} exceeds 16 MiB snapshot limit", item.file));
-            continue;
-        }
-        match std::fs::read(&path) {
-            Ok(bytes) => {
-                let got = sha256_hex(&bytes);
-                if !got.eq_ignore_ascii_case(&item.sha256) {
-                    bad.push(format!("{} hash mismatch ({got})", item.file));
-                }
-            }
-            Err(_) => bad.push(format!("{} unreadable", item.file)),
+        if let Err(e) = snapshot_png(dir, item) {
+            bad.push(e);
         }
     }
     v.add(
@@ -2653,6 +2667,7 @@ pub(crate) mod tests {
                 doc: doc1,
                 frames: parse_csv(std::str::from_utf8(&csv1).unwrap()).unwrap(),
                 verified: Some(true),
+                snapshot_dir: None,
                 collectors: Vec::new(),
             },
             crate::html::ReportRun {
@@ -2661,6 +2676,7 @@ pub(crate) mod tests {
                 doc: v1_doc,
                 frames: parse_csv(std::str::from_utf8(&v1_csv).unwrap()).unwrap(),
                 verified: Some(true),
+                snapshot_dir: None,
                 collectors: Vec::new(),
             },
         ];

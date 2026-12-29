@@ -910,7 +910,10 @@ impl CompanionApp {
                 job.note = "Cancelled by user".to_owned();
             } else if finished_ok {
                 job.status = QueueStatus::Done;
-                job.note = "Completed OK".to_owned();
+                job.note = snap
+                    .as_ref()
+                    .and_then(|s| s.screenshot_warning.clone())
+                    .unwrap_or_else(|| "Completed OK".to_owned());
             } else {
                 job.status = QueueStatus::Failed;
                 job.note = "Finished with errors".to_owned();
@@ -1664,6 +1667,9 @@ impl CompanionApp {
                 });
             }
 
+            if self.config.settings.proof_screenshots {
+                screenshot_notice(ui, p, SCREENSHOT_REMINDER);
+            }
             ui.add_space(12.0);
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
@@ -1734,6 +1740,9 @@ impl CompanionApp {
                     0.0
                 };
                 progress_bar(ui, p, frac, bar_col);
+                if let Some(message) = &snap.screenshot_warning {
+                    screenshot_notice(ui, p, message);
+                }
             }
         });
 
@@ -2725,15 +2734,14 @@ impl CompanionApp {
                                     ui,
                                     p,
                                     "Post-Run Verification Snapshots",
-                                    "After timing finishes (never during measurement), captures fixed-angle proof screenshots via Windows DWM so anyone inspecting report.html can confirm both runs rendered the exact same scene.",
+                                    "After timing finishes (never during measurement), captures fixed-angle proof screenshots at client resolution for the offline report. Keep the port's own stats overlay on and the game in front.",
                                 );
                             });
-                            changed |= ui
-                                .checkbox(
-                                    &mut self.config.settings.proof_screenshots,
-                                    "Post-run verification snapshots (non-invasive, no DXGI hook)",
-                                )
-                                .changed();
+                            let optional = !self.config.settings.preset.is_portwatch();
+                            changed |= ui.add_enabled(optional, egui::Checkbox::new(
+                                &mut self.config.settings.proof_screenshots,
+                                "Full-size PNGs after measurement (foreground game only)",
+                            )).changed();
                             ui.end_row();
 
                             ui.horizontal(|ui| {
@@ -3205,6 +3213,9 @@ impl CompanionApp {
                 }
             }
 
+            if self.config.settings.proof_screenshots {
+                screenshot_notice(ui, p, SCREENSHOT_REMINDER);
+            }
             ui.add_space(10.0);
 
             ui.horizontal_wrapped(|ui| {
@@ -3302,6 +3313,11 @@ impl CompanionApp {
                         },
                     );
 
+                    if self.queue.iter().any(|job| {
+                        job.status == QueueStatus::Pending && job.settings.proof_screenshots
+                    }) {
+                        screenshot_notice(ui, p, SCREENSHOT_REMINDER);
+                    }
                     if self.queue_waiting_idle {
                         callout_frame(p, Tone::Accent).show(ui, |ui| {
                             ui.set_min_width(ui.available_width());
@@ -3415,7 +3431,11 @@ impl CompanionApp {
                                                             )
                                                             .truncate(),
                                                         )
-                                                        .on_hover_text(&full_tip);
+                                                        .on_hover_text(if job.note.is_empty() {
+                                                            full_tip.clone()
+                                                        } else {
+                                                            format!("{full_tip}\n{}", job.note)
+                                                        });
                                                     },
                                                 );
 
@@ -3516,6 +3536,9 @@ impl CompanionApp {
                     0.0
                 };
                 progress_bar(ui, p, frac, bar_col);
+                if let Some(message) = &snap.screenshot_warning {
+                    screenshot_notice(ui, p, message);
+                }
                 ui.add_space(8.0);
 
                 console_frame(p).show(ui, |ui| {
@@ -5489,6 +5512,16 @@ pub fn run_gui() -> Result<(), String> {
     .map_err(|e| format!("GUI error: {e}"))
 }
 
+const SCREENSHOT_REMINDER: &str =
+    "Keep the game in front until the series ends. Switching windows during capture can skip screenshots.";
+
+fn screenshot_notice(ui: &mut Ui, p: &Palette, message: &str) {
+    ui.add_space(6.0);
+    callout_frame(p, Tone::Warning).show(ui, |ui| {
+        ui.add(egui::Label::new(RichText::new(message).color(p.amber)).wrap());
+    });
+}
+
 fn portwatch_checklist(ui: &mut Ui, preset: Preset, p: &Palette) {
     let setup = match preset {
         Preset::PortWatchSeriesX => "Series X · 2560×1440 render → 3840×2160 output",
@@ -5502,6 +5535,7 @@ fn portwatch_checklist(ui: &mut Ui, preset: Preset, p: &Palette) {
             ui.label(format!("Set both directional and local RT shadows to {level}."));
         }
         ui.label("Any upscaler · motion blur off · frame generation off. VIrage checks the actual resolutions.");
+        ui.label("Turn on the port's FPS overlay. PNGs use the actual game window size.");
         ui.label("Reference track · 7 passes · 1 prewarm + 1 measured run each. About 25 min, depending on the system. Update the mod and tracks first.");
     });
 }
@@ -5543,6 +5577,27 @@ mod tests {
             .expect("Windows system fonts must load cleanly");
         apply_theme(&ctx, true);
         apply_theme(&ctx, false);
+    }
+
+    #[test]
+    fn screenshot_notice_wraps_in_a_narrow_run_panel() {
+        let ctx = egui::Context::default();
+        install_system_fonts(&ctx, &system_root_dir()).unwrap();
+        for dark in [true, false] {
+            apply_theme(&ctx, dark);
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(280.0, 400.0))),
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let width = ui.available_width();
+                    screenshot_notice(ui, &Palette::for_mode(dark), SCREENSHOT_REMINDER);
+                    assert!(ui.min_rect().width() <= width + 1.0);
+                    assert!(ui.min_rect().height() > 40.0);
+                });
+            });
+        }
     }
 
     #[test]

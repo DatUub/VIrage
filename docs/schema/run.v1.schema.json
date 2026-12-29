@@ -1738,6 +1738,14 @@
                 "type": "integer",
                 "minimum": 1
               },
+              "render": {
+                "type": ["array", "null"],
+                "minItems": 2,
+                "maxItems": 2,
+                "items": { "type": "integer", "minimum": 0 }
+              },
+              "bytes": { "type": ["integer", "null"], "minimum": 1 },
+              "send_first": { "type": "boolean" },
               "height": {
                 "type": "integer",
                 "minimum": 1

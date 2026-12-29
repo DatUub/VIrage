@@ -465,6 +465,7 @@ impl Config {
     pub fn apply_portwatch(&mut self) {
         if self.preset.is_portwatch() {
             self.route = crate::track::REFERENCE_PATH.into();
+            self.proof_screenshots = true;
             self.measured_runs = 1;
             self.first_run_index = 1;
             self.series_runs = Some(1);
