@@ -638,7 +638,7 @@
     "p95_ms": {
       "$ref": "#/$defs/ms"
     },
-    "suspected_fps_cap": { "type": "integer", "minimum": 1, "description": "Optional engine FPS limit heuristic, never proof of a limiter." },
+    "suspected_fps_cap": { "type": ["integer", "null"], "minimum": 1, "description": "Optional engine FPS limit heuristic, never proof of a limiter." },
     "p99_ms": {
       "$ref": "#/$defs/ms"
     },

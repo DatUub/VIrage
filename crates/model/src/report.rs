@@ -1160,9 +1160,7 @@ impl RunReport {
         });
         // Free text (notes, reasons) may quote a path: no account name.
         crate::privacy::redact_json(&mut doc);
-        if let Some(cap) = suspected_cap(&doc) {
-            doc["suspected_fps_cap"] = json!(cap);
-        }
+        doc["suspected_fps_cap"] = json!(suspected_cap(&doc));
         let hash = report_sha256(&doc);
         doc["integrity"]["report_sha256"] = json!(hash);
         doc
@@ -1864,6 +1862,9 @@ pub fn validate_run(doc: &Value) -> Result<(), Vec<String>> {
         Some(_) => errs.push("`collectors` must be null or an array".into()),
     }
     // Absent in documents written before it was recorded.
+    if let Some(cap)=doc.get("suspected_fps_cap") && *cap!=json!(suspected_cap(doc)) {
+        errs.push("suspected_fps_cap disagrees with the frame statistics".into());
+    }
     match doc.get("story_intro") {
         None | Some(Value::Null) => {}
         Some(Value::String(s)) if StoryIntro::from_key(s).is_some() => {}
