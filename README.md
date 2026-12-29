@@ -33,7 +33,9 @@ You do **not** need Cargo, Rust, Python, Git, or PowerShell. Everything works th
 2. The native Windows Companion App opens in **Simple** mode (a clean 4-step workflow: Setup → Install → Run → Result, Dark mode by default with Light toggle in the header, and **`?`** help icons next to settings and metrics). Switch to **Advanced** in the header anytime for multi-profile management, the Benchmark Queue, live A/B settings diff, the Excel/CSV comparison table, and About/Credits.
 
 ### 4. Install the Mod (one click)
-1. In the **Profiles** tab, select:
+Use **Browse** next to a path to choose a file or folder. Typing and pasting still work. Cancel leaves the field unchanged. Use **Save** to keep your profile changes.
+
+1. In **Simple** or **Advanced** under **Profiles**, select
    - your port's **`.exe`** (for example `kelvaroq.exe`, `vodka.exe`, `victory.exe`, or `Legend.exe`), and
    - your port's **`mods\`** folder.
 2. Click **`Install / Update Mod + Routes + INI`**.
