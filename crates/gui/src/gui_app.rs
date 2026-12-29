@@ -3316,13 +3316,12 @@ fn centered_workspace(ui: &mut Ui, max_w: f32, body: impl FnOnce(&mut Ui)) {
             // For ultrawide viewports where `side_margin` exceeded i8::MAX, center precisely.
             if side_margin > 127.0 {
                 let extra = ((total_w - content_w) * 0.5 - 127.0).max(0.0);
-                ui.horizontal_top(|ui| {
-                    ui.add_space(extra);
-                    ui.allocate_ui_with_layout(
-                        Vec2::new(content_w, 0.0),
-                        egui::Layout::top_down(egui::Align::LEFT),
-                        body,
-                    );
+                // Only inset horizontally. A horizontal row with a zero-height
+                // child leaves nested scroll areas at their minimum height.
+                let rect = ui.available_rect_before_wrap().shrink2(Vec2::new(extra, 0.));
+                ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
+                    ui.set_min_width(ui.available_width());
+                    body(ui);
                 });
             } else {
                 ui.set_min_width(ui.available_width());
