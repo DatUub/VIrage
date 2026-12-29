@@ -477,7 +477,10 @@ mod tests {
         rows[0].story_intro = "not_running, unknown".to_owned();
         rows[0].story_intro_running = false;
         let cmp = compare_selected_settings(&rows).expect("2 selected rows produce comparison");
-        assert!(cmp.warnings.is_empty(), "{:?}", cmp.warnings);
+        assert_eq!(cmp.warnings.len(),2,"{:?}",cmp.warnings);
+        for fps in [48,60] {
+            assert!(cmp.warnings.iter().any(|w|w.contains(&format!("Possible {fps} fps limit")) && !w.contains("story_intro")));
+        }
 
         // A side with zero valid measured docs must force SETTINGS UNKNOWN, not SINGLE RUN.
         let mut empty_side = rows[1].clone();
