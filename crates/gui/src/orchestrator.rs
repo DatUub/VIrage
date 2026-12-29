@@ -784,24 +784,38 @@ mod tests {
 
     #[test]
     fn native_modes_are_explicit_and_scoped_to_one_plan() {
-        let root=std::env::temp_dir();
+        // The game directory must exist on this host. The planned series path
+        // is a Windows path even on Linux CI and is never opened by this test.
+        let game_dir = std::env::temp_dir();
+        let series_dir = Path::new(r"D:\Results\native");
         for mode in [LaunchMode::Hustler, LaunchMode::Clancy, LaunchMode::NativeLocal] {
-            let mut profile=PortProfile{port_exe:"tequila.exe".into(),game_dir:root.display().to_string(),launch_mode:mode,..Default::default()};
+            let mut profile = PortProfile {
+                port_exe: "tequila.exe".into(),
+                game_dir: game_dir.display().to_string(),
+                launch_mode: mode,
+                ..Default::default()
+            };
             assert_eq!(PortProfile::from_json(&profile.to_json()).launch_mode, mode);
-            let steps=build_launch_plan(&profile,&RunSettings::default(),&root).unwrap();
+            let steps = build_launch_plan(&profile, &RunSettings::default(), series_dir).unwrap();
             assert!(!steps.is_empty());
             for step in steps {
                 assert!(step.args.is_empty());
-                assert!(step.env.contains(&("VIRAGE_NATIVE_MODE".into(),mode.key().into())));
-                for key in ["CLANCY_GAME_DIR","LARP_GAME_DIR"] {
-                    assert_eq!(step.env.contains(&(key.into(),profile.game_dir.clone())),Some(key)==mode.game_var());
+                assert!(step.env.contains(&("VIRAGE_NATIVE_MODE".into(), mode.key().into())));
+                for key in ["CLANCY_GAME_DIR", "LARP_GAME_DIR"] {
+                    assert_eq!(
+                        step.env.contains(&(key.into(), profile.game_dir.clone())),
+                        Some(key) == mode.game_var()
+                    );
                 }
             }
-            profile.extra_args="run title.exe --execute".into();
-            assert!(port_args(&profile,Path::new("tequila.exe")).is_err());
+            profile.extra_args = "run title.exe --execute".into();
+            assert!(port_args(&profile, Path::new("tequila.exe")).is_err());
             profile.game_dir.clear();
             profile.extra_args.clear();
-            assert_eq!(port_args(&profile,Path::new("tequila.exe")).is_ok(),mode==LaunchMode::NativeLocal);
+            assert_eq!(
+                port_args(&profile, Path::new("tequila.exe")).is_ok(),
+                mode == LaunchMode::NativeLocal
+            );
         }
     }
 
