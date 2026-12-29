@@ -418,18 +418,25 @@ impl CompanionApp {
                 small(ui, p, "Checks");
             });
             hairline(ui, p);
+            // Size from the space left after filters and any status banner.
+            // Keep the two collapsed sections and the selection actions reachable.
+            const ROW_HEIGHT: f32 = 40.;
+            let gap = ui.spacing().item_spacing.y;
+            let sections = 2. * (ui.spacing().interact_size.y + gap);
+            let actions = if count > 0 { 36. + gap } else { 0. };
+            let table_height = ui.available_height() - 10. - sections - actions;
             egui::ScrollArea::vertical()
                 .id_salt("profile_library")
                 .auto_shrink([false, true])
-                .max_height((ui.ctx().content_rect().height() - 372.).max(216.))
-                .show_rows(ui, 40., folders.len(), |ui, range| {
+                .max_height(table_height.max(3. * ROW_HEIGHT))
+                .show_rows(ui, ROW_HEIGHT, folders.len(), |ui, range| {
                     for index in range {
                         let r = &mut self.results[folders[index]];
                         let e = &self.workspace.lib.info[&r.dir];
                         let color = if r.selected { p.accent } else { p.text_primary };
                         let line = ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 6.;
-                            ui.set_min_height(39.);
+                            ui.set_min_height(ROW_HEIGHT);
                             ui.scope(|ui| {
                                 ui.visuals_mut().widgets.inactive.bg_stroke =
                                     Stroke::new(1.25_f32, p.text_dim);
