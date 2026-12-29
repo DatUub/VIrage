@@ -117,6 +117,9 @@ impl CompanionApp {
     pub(super) fn library_screen(&mut self, ui: &mut Ui, p: &Palette) {
         let count = self.results.iter().filter(|r| r.selected).count();
         let busy = self.pending_scan.is_some();
+        if self.workspace.rescan && !busy {
+            small(ui, p, "Results will refresh when testing finishes.");
+        }
         let mut open = None;
         ui.horizontal_wrapped(|ui| {
             title(ui, p, "Results");
@@ -477,6 +480,16 @@ impl CompanionApp {
                     self.workspace.filter.clear();
                     self.workspace.search.clear();
                 }
+            });
+        }
+        if !self.results.is_empty() {
+            ui.collapsing("Spreadsheet and CSV export", |ui| {
+                if self.comparison_dirty {
+                    self.cached_comparison = compare_selected_settings(&self.results);
+                    self.cached_csv_matrix = build_csv_matrix(&self.results);
+                    self.comparison_dirty = false;
+                }
+                self.ui_results_csv_matrix(ui, p);
             });
         }
         ui.collapsing("Add external results",|ui|{

@@ -453,10 +453,14 @@ impl CompanionApp {
     }
 
     fn start_results_scan(&mut self) {
-        if self.pending_scan.is_some() {
+        if self.pending_scan.is_some()
+            || self.queue_running
+            || self.runner.as_ref().is_some_and(SeriesRunner::is_running)
+        {
             self.workspace.rescan = true;
             return;
         }
+        self.workspace.rescan = false;
         let cfg = self.config.clone();
         let added = self.workspace.external.clone();
         let slot = Arc::new(Mutex::new(None));
@@ -489,9 +493,14 @@ impl CompanionApp {
             self.results = std::mem::take(&mut lib.rows);
             self.workspace.lib = lib;
             self.comparison_dirty = true;
-            if std::mem::take(&mut self.workspace.rescan) {
-                self.start_results_scan();
-            }
+        }
+        // Avoid verifying all stored CSV files between queued measurements.
+        if self.workspace.rescan
+            && self.pending_scan.is_none()
+            && !self.queue_running
+            && !self.runner.as_ref().is_some_and(SeriesRunner::is_running)
+        {
+            self.start_results_scan();
         }
         let report_ready = self
             .pending_report
@@ -651,7 +660,13 @@ impl CompanionApp {
                 let slot: PendingResult<Result<ReportOutcome, String>> = Arc::new(Mutex::new(None));
                 let slot_bg = Arc::clone(&slot);
                 thread::spawn(move || {
-                    let res = generate_report_for_folders(&dirs, &safe_out);
+                    let res = if safe_out.symlink_metadata().is_ok()
+                        && library::Saved::from_path(safe_out.clone(), "").is_none()
+                    {
+                        Err("A different file already uses this report name. Keep it safe by renaming it before exporting.".into())
+                    } else {
+                        generate_report_for_folders(&dirs, &safe_out)
+                    };
                     if let Ok(mut guard) = slot_bg.lock() {
                         *guard = Some(res);
                     }
