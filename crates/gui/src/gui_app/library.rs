@@ -454,9 +454,18 @@ mod interaction {
         width: f32,
         events: Vec<egui::Event>,
     ) -> Vec<(String, Pos2)> {
+        render_at_size(ctx, app, Vec2::new(width, 765.), events)
+    }
+
+    fn render_at_size(
+        ctx: &egui::Context,
+        app: &mut CompanionApp,
+        size: Vec2,
+        events: Vec<egui::Event>,
+    ) -> Vec<(String, Pos2)> {
         let mut elements = vec![];
         let input = egui::RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(width, 765.))),
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
             events,
             ..Default::default()
         };
@@ -503,15 +512,16 @@ mod interaction {
         }
     }
 
-    #[test]
-    fn twenty_builds_keep_their_ids_and_csv_columns_when_charts_are_filtered() {
-        let root = super::tests::Temp::new("compare");
-        let ctx = egui::Context::default();
-        install_system_fonts(&ctx, &system_root_dir()).unwrap();
-        let mut app = CompanionApp::load_workspace(&ctx, root.0.join("config.json")).unwrap();
+    fn build_library(
+        ctx: &egui::Context,
+        root: &super::tests::Temp,
+        count: usize,
+    ) -> CompanionApp {
+        install_system_fonts(ctx, &system_root_dir()).unwrap();
+        let mut app = CompanionApp::load_workspace(ctx, root.0.join("config.json")).unwrap();
         app.pending_scan = None;
         let mut profiles = vec![];
-        for i in 0..20 {
+        for i in 0..count {
             let mods = root.0.join(format!("Build {i:02}"));
             let dir = mods.join("VIrage/results/test");
             fs::create_dir_all(&dir).unwrap();
@@ -531,6 +541,48 @@ mod interaction {
         );
         app.results = std::mem::take(&mut lib.rows);
         app.workspace.lib = lib;
+        app
+    }
+
+    #[test]
+    fn results_keep_the_visible_rows_when_the_workspace_is_centered() {
+        let root = super::tests::Temp::new("wide_results");
+        let ctx = egui::Context::default();
+        let mut app = build_library(&ctx, &root, 11);
+        app.tab = Tab::Results;
+        let builds = app
+            .workspace
+            .lib
+            .info
+            .values()
+            .map(|entry| entry.build.clone())
+            .collect::<Vec<_>>();
+        assert_eq!(builds.len(), 11);
+        for (width, height) in [
+            (1600., 900.),
+            (1920., 1080.),
+            (2560., 1440.),
+            (1920., 600.),
+            (1920., 900.),
+        ] {
+            let size = Vec2::new(width, height);
+            render_at_size(&ctx, &mut app, size, vec![]);
+            let parts = render_at_size(&ctx, &mut app, size, vec![]);
+            let visible = parts.iter().filter(|(s, _)| builds.contains(s)).count();
+            if height >= 900. {
+                assert_eq!(visible, 11, "results at {size:?}");
+            } else {
+                assert!((4..11).contains(&visible), "visible rows: {visible}");
+            }
+            assert!(parts.iter().any(|(s, _)| s == "Add external results"));
+        }
+    }
+
+    #[test]
+    fn twenty_builds_keep_their_ids_and_csv_columns_when_charts_are_filtered() {
+        let root = super::tests::Temp::new("compare");
+        let ctx = egui::Context::default();
+        let mut app = build_library(&ctx, &root, 20);
         assert_eq!(app.results.len(), 20);
         for r in &mut app.results {
             r.selected = true;
