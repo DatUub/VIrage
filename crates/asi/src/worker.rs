@@ -2154,6 +2154,12 @@ impl Samplers {
         let flag = Arc::clone(&stop);
         let thread = std::thread::Builder::new().name("benchflight-sampler".into()).spawn(move || {
             below_normal_priority();
+            // The optional NVML handle never leaves this worker thread.
+            let gpu=if std::env::var("VIRAGE_GPU_SENSORS").as_deref()==Ok("0"){None}else{
+                virage_sys::gpu::Sensors::open(&telemetry.telemetry.adapter)
+            };
+            let mut next_gpu=0.0;
+            if let Some(ref sensors)=gpu {telemetry.telemetry.gpu.limits_w=sensors.limits_w;}
             let mut measuring = false;
             while !flag.load(Ordering::Relaxed) {
                 let st = rt.status();
@@ -2163,6 +2169,10 @@ impl Samplers {
                 {
                     let t = runtime::qpc_now().saturating_sub(q0) as f64 / rt.qpc_freq as f64;
                     telemetry.poll(t);
+                    if t>=next_gpu && let Some(ref sensors)=gpu {
+                        telemetry.telemetry.gpu.samples.push((t,sensors.values()));
+                        next_gpu=t.floor()+1.0;
+                    }
                     if let Some(b) = background.as_mut() {
                         if !measuring {
                             b.start_measurement();

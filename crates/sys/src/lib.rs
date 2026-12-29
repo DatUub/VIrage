@@ -21,6 +21,7 @@ use windows_sys::Win32::System::Threading::GetActiveProcessorCount;
 
 pub mod background;
 pub mod shader_heap;
+pub mod gpu;
 
 /// The full path of a DLL in the Windows system folder (NUL-terminated UTF-16).
 pub fn system_dll_path(name: &str) -> Option<Vec<u16>> {

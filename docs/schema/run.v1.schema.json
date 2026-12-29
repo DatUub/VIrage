@@ -638,6 +638,20 @@
     "p95_ms": {
       "$ref": "#/$defs/ms"
     },
+    "gpu_sensors": {
+      "description": "Optional board readings during the measurement, indexed by elapsed seconds. Missing channels stay null.",
+      "type": ["object","null"],
+      "required": ["source","power_limit_w","default_power_limit_w","non_default_limit","columns","samples","summary"],
+      "properties": {
+        "source": {"const":"nvml"},
+        "power_limit_w": {"type":["number","null"],"minimum":0},
+        "default_power_limit_w": {"type":["number","null"],"minimum":0},
+        "non_default_limit": {"type":["boolean","null"]},
+        "columns": {"const":["t_s","temperature_c","graphics_mhz","memory_mhz","power_w"]},
+        "samples": {"type":"array","items":{"type":"array","minItems":5,"maxItems":5,"items":{"type":["number","null"],"minimum":0}}},
+        "summary": {"type":"object"}
+      }
+    },
     "nvidia_shader_heap_bytes": { "type": ["integer", "null"], "minimum": 0, "maximum": 4294967295 },
     "native_mode": { "enum": [null, "native_hustler", "native_clancy", "native_local"] },
     "suspected_fps_cap": { "type": ["integer", "null"], "minimum": 1, "description": "Optional engine FPS limit heuristic, never proof of a limiter." },

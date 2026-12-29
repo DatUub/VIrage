@@ -91,3 +91,20 @@ The optional `suspected_fps_cap` field is in FPS. A flat engine cadence can also
 without a limiter. Check VSync and the port and driver before interpreting a gap.
 The report withholds performance verdicts when either side appears capped.
 Older run files are evaluated at display time without changing them.
+
+## Optional GPU readings (#201)
+
+The Windows sampler queries [NVIDIA NVML](https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlDeviceQueries.html)
+on its background thread during the measurement, once per elapsed second with no
+backfill. It requires a unique name match to the selected DXGI adapter. **GPU sensors
+and power limits** in the HTML lists means and peaks per measured run. Power is for
+the board in watts, clocks are in MHz, temperature is in °C, and time is seconds
+from measurement start. Averages use available samples only. Limits are read once.
+All fields can be unavailable. Nothing changes the power limit.
+Set VIRAGE_GPU_SENSORS=0 in the launching environment for an overhead control.
+Compare repeated, alternating enabled and disabled runs on the same port before release.
+
+AMD [ADLX metrics](https://gpuopen.com/manuals/adlx/adlx-sdk-references/adlx-interfaces/performance-monitoring/iadlxgpumetrics/)
+and Intel [IGCL telemetry](https://github.com/intel/drivers.gpu.control-library/tree/master/Samples/Telemetry_Samples)
+are candidates for separate backends. Both currently show unavailable. The change
+adds optional fields to run.v1, so old files continue to work. Idea credit to Meridian.

@@ -1272,6 +1272,17 @@ fn scene_bars(ui: &mut Ui, p: &Palette, groups: &[Vec<&SeriesRow>]) {
 fn hardware(ui: &mut Ui, p: &Palette, d: &Value) {
     ui.add_space(18.);
     heading(ui, p, "Hardware");
+    if let Some(values)=d["gpu_sensors"]["summary"].as_object(){
+        small(ui,p,"GPU · Mean / peak of this run");
+        for (key,unit) in [("temperature_c","°C"),("graphics_mhz","MHz core"),("memory_mhz","MHz memory"),("power_w","W")] {
+            if let Some(v)=values.get(key){
+                ui.label(format!("{} / {} {unit}",value(v["mean"].as_f64()),value(v["max"].as_f64())));
+            }
+        }
+        let gpu=&d["gpu_sensors"];
+        ui.colored_label(if gpu["non_default_limit"]==true {p.amber}else{p.text_secondary},
+            format!("Power limit / default   {} / {} W",value(gpu["power_limit_w"].as_f64()),value(gpu["default_power_limit_w"].as_f64())));
+    } else {small(ui,p,"GPU sensors · Not available");}
     let Some(t) = d.get("telemetry") else { return };
     let cols = t["columns"].as_array();
     let data = t["series"].as_array();

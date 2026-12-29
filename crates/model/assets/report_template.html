@@ -348,6 +348,10 @@ footer .mark .url { color: var(--text-primary); font-weight: 600; margin-left: 1
     </div>
     <p class="hint">Game settings are read from memory at the start and end of every measurement: FAIR MATCH holds only when every valid run of every build used identical graphics settings.</p>
     <div class="scroll" id="compare"></div>
+    <details><summary>GPU sensors and power limits</summary>
+      <p class="hint">Per measured run · Mean / peak on the graphics card. Missing channels have no estimate.</p>
+      <div class="scroll" id="sensors"></div>
+    </details>
     <ul class="warnings" id="warnings"></ul>
     <div class="scroll" id="settings-diff"></div>
   </section>
@@ -1207,6 +1211,26 @@ footer .mark .url { color: var(--text-primary); font-weight: 600; margin-left: 1
       body.append(row);
     });
     host.replaceChildren(controls, el('table', { class: 'many' }, el('thead', null, head), body));
+  }
+  function buildSensors() {
+    const header = el('tr');
+    for (const title of ['Build / run','GPU °C','Core MHz','Memory MHz','Board W','Limit / default W','NVIDIA shader heap']) header.append(el('th',{text:title}));
+    const body = el('tbody');
+    for (const r of RUNS) {
+      if (r.prewarm) continue;
+      const s = r.gpu_sensors || {};
+      const row = el('tr',null,el('td',{text:sideName(r.group)+' · '+r.index+(r.valid && r.verified !== false ? '' : ' (check run)')}));
+      for (const k of ['temperature_c','graphics_mhz','memory_mhz','power_w']) {
+        const v = (s.summary || {})[k];
+        row.append(el('td',{text:v ? fmt(v.mean,1)+' / '+fmt(v.max,1) : 'Not available'}));
+      }
+      const show = v => v == null ? 'n/a' : fmt(v,1);
+      const heap = r.sys && r.sys.shader_heap_bytes;
+      row.append(el('td',{class:s.non_default_limit ? 'bad' : '',text:show(s.power_limit_w)+' / '+show(s.default_power_limit_w)+(s.non_default_limit ? ' · Non-default' : '')}));
+      row.append(el('td',{text:heap == null ? 'Not available' : fmt(heap/1048576,0)+' MiB'}));
+      body.append(row);
+    }
+    document.getElementById('sensors').replaceChildren(el('table',null,el('thead',null,header),body));
   }
   function buildCompare() {
     const host = document.getElementById('compare');
@@ -2092,6 +2116,7 @@ footer .mark .url { color: var(--text-primary); font-weight: 600; margin-left: 1
   buildPasses();
   buildCollectors();
   buildRuns();
+  buildSensors();
   buildDefs();
   buildFooter();
   setDetailMode(STATE.detail, false);
