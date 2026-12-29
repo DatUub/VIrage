@@ -107,6 +107,74 @@ impl CompanionApp {
         self.start_report_for_dirs(dirs);
     }
 
+    // All consumers (including the CSV and HTML writers) take A from the first
+    // selected series. The library display order is independent of this order.
+    fn set_reference(&mut self, dir: &Path) {
+        if let Some(i) = self.results.iter().position(|r| r.selected && r.dir == dir) {
+            let r = self.results.remove(i);
+            self.results.insert(0, r);
+            self.comparison_dirty = true;
+        }
+    }
+
+    fn select_matches(&mut self, versions: bool) {
+        let Some(base) = self.results.iter().find(|r| r.selected) else {
+            return;
+        };
+        let info = &self.workspace.lib.info;
+        let a = &info[&base.dir];
+        let mut matches = Vec::new();
+        for (i, r) in self.results.iter().enumerate() {
+            if r.dir == base.dir || !good(base) || !good(r) || !same_route(base, r) {
+                continue;
+            }
+            let b = &info[&r.dir];
+            if versions
+                && (a.port.is_empty()
+                    || !a.port.eq_ignore_ascii_case(&b.port)
+                    || a.version.is_empty()
+                    || b.version.is_empty()
+                    || a.version == b.version)
+            {
+                continue;
+            }
+            if a.upscaler != b.upscaler || a.upscaler.contains(" / ") {
+                continue;
+            }
+            let pairs = base
+                .valid_docs
+                .iter()
+                .chain(&r.valid_docs)
+                .map(|(f, d)| (f.as_str(), d))
+                .collect::<Vec<_>>();
+            if settings::compare(&pairs)["verdict"] == settings::FAIR_MATCH {
+                matches.push(i);
+            }
+        }
+        if matches.is_empty() {
+            self.set_err(if versions {
+                "No other reported version has matching settings."
+            } else {
+                "No other verified result has the same route, game settings and reported upscaler."
+            });
+            return;
+        }
+        let reference = base.dir.clone();
+        let total = matches.len() + 1;
+        for i in matches.into_iter().take(MAX_GROUPS - 1) {
+            self.results[i].selected = true;
+        }
+        self.set_reference(&reference);
+        self.workspace.search.clear();
+        self.workspace.filter.clear();
+        self.workspace.matching = false;
+        self.go(Tab::Compare);
+        self.set_ok(format!(
+            "Selected {} of {total} results. Check any unconfirmed upscalers.",
+            total.min(MAX_GROUPS)
+        ));
+    }
+
     fn clear_selection(&mut self) {
         for row in &mut self.results {
             row.selected = false;
@@ -480,6 +548,12 @@ impl CompanionApp {
                     false,
                 ) {
                     self.verify_one(dirs[0].clone());
+                }
+                if count == 1 && action(ui, p, "Match settings", true, false) {
+                    self.select_matches(false);
+                }
+                if count == 1 && action(ui, p, "Other versions", true, false) {
+                    self.select_matches(true);
                 }
                 if count == 1 && action(ui, p, "Find same route", true, false) {
                     self.workspace.matching = true;
@@ -1559,6 +1633,40 @@ impl CompanionApp {
             }
             return;
         }
+        let mut next = None;
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Baseline A");
+            let info = &self.workspace.lib.info;
+            let mut selected_rows = self.results.iter().filter(|r| r.selected);
+            if let Some(first) = selected_rows.next() {
+                egui::ComboBox::from_id_salt("comparison_reference")
+                    .width(ui.available_width().clamp(150., 320.))
+                    .truncate()
+                    .selected_text(&info[&first.dir].build)
+                    .show_ui(ui, |ui| {
+                        for (i, r) in self.results.iter().filter(|r| r.selected).enumerate() {
+                            let e = &info[&r.dir];
+                            if ui
+                                .selectable_label(
+                                    i == 0,
+                                    format!(
+                                        "{}   {}   {}",
+                                        char::from(LETTERS[i]),
+                                        e.build,
+                                        when(&e.date)
+                                    ),
+                                )
+                                .clicked()
+                            {
+                                next = Some(r.dir.clone());
+                            }
+                        }
+                    });
+            }
+        });
+        if let Some(dir) = next {
+            self.set_reference(&dir);
+        }
         let dirs = self
             .results
             .iter()
@@ -1759,6 +1867,59 @@ impl CompanionApp {
                 });
             }
             chart(ui, p, &curves, true);
+            ui.collapsing("Compare metric bars", |ui| {
+                for (idx, label) in [
+                    "Average fps · Higher is better",
+                    "1% low fps · Higher is better",
+                    "P99 ms · Lower is better",
+                    "Stutter % · Lower is better",
+                ]
+                .iter()
+                .enumerate()
+                {
+                    heading(ui, p, label);
+                    let values = rows
+                        .iter()
+                        .map(|r| match idx {
+                            0 => r.avg_fps,
+                            1 => r.low_1pct_fps,
+                            2 => r.p99_ms,
+                            _ => metric(r, "stutter_pct"),
+                        })
+                        .collect::<Vec<_>>();
+                    let max = values.iter().flatten().copied().fold(0.01_f64, f64::max);
+                    for (i, v) in values.iter().enumerate() {
+                        ui.horizontal(|ui| {
+                            let name = format!("{} · {}", char::from(LETTERS[i]), entries[i].build);
+                            cell(
+                                ui,
+                                (ui.available_width() * 0.38).min(320.),
+                                &name,
+                                p.text_primary,
+                                false,
+                            );
+                            let (area, _) = ui.allocate_exact_size(
+                                Vec2::new((ui.available_width() - 100.).max(20.), 13.),
+                                Sense::hover(),
+                            );
+                            if let Some(v) = v {
+                                ui.painter().rect_filled(
+                                    Rect::from_min_size(
+                                        area.min,
+                                        Vec2::new(
+                                            area.width() * (*v / max).clamp(0., 1.) as f32,
+                                            area.height(),
+                                        ),
+                                    ),
+                                    3,
+                                    series_color(p, i),
+                                );
+                            }
+                            cell(ui, 76., &value(*v), p.text_secondary, true);
+                        });
+                    }
+                }
+            });
             scene_bars(
                 ui,
                 p,

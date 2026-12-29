@@ -17,6 +17,8 @@ pub(super) struct Library {
 #[derive(Default)]
 pub(super) struct Entry {
     pub build: String,
+    pub port: String,
+    pub version: String,
     pub date: String,
     pub test: String,
     pub preset: String,
@@ -105,6 +107,11 @@ fn entry(row: &SeriesRow, names: &[String], cfg: &GuiConfig) -> Entry {
         let version = item_text(doc, "/port_settings/version");
         if e.build.is_empty() && !port.is_empty() {
             e.build = format!("{port} {version}").trim().to_string();
+        }
+        e.port = port;
+        e.version = version;
+        if !e.version.is_empty() && !e.build.contains(&e.version) {
+            e.build.push_str(&format!(" · {}", e.version));
         }
         e.date = item_text(doc, "/run/started_utc");
         e.preset = item_text(doc, "/config/preset");
@@ -549,6 +556,16 @@ mod interaction {
         assert!(csv.headers[0].starts_with("A: Build 00"));
         assert!(csv.headers[19].starts_with("T: Build 19"));
         assert!(csv.rows.iter().all(|r| r.cells.len() == 20));
+        click(&ctx, &mut app, 1366., "Build 00");
+        let choices = render(&ctx, &mut app, 1366., vec![]);
+        let pos = choices
+            .iter()
+            .find(|(s, _)| s.starts_with("B   Build 01"))
+            .unwrap()
+            .1;
+        click_at(&ctx, &mut app, 1366., pos);
+        render(&ctx, &mut app, 1366., vec![]);
+        assert!(app.cached_csv_matrix.as_ref().unwrap().headers[0].starts_with("A: Build 01"));
     }
 
     #[test]

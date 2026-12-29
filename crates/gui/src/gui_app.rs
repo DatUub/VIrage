@@ -490,6 +490,9 @@ impl CompanionApp {
             for row in &mut lib.rows {
                 row.selected = selected.contains(&row.dir);
             }
+            if let Some(reference) = self.results.iter().find(|r|r.selected) {
+                lib.rows.sort_by_key(|r| r.dir!=reference.dir);
+            }
             self.results = std::mem::take(&mut lib.rows);
             self.workspace.lib = lib;
             self.comparison_dirty = true;
