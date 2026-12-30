@@ -663,6 +663,10 @@ pub fn render_checked(runs: &[ReportRun], sides: &[SideCheck], generated_utc: &s
                 .map(|r| (r.file.clone(), r.doc.clone()))
                 .collect();
             let mut sum = series::series_summary(&docs, u32::try_from(planned).unwrap_or(u32::MAX), Vec::new());
+            if sum.get("suspected_fps_caps").is_none() {
+                let caps: std::collections::BTreeSet<_>=docs.iter().filter_map(|(_,d)| crate::report::suspected_cap(d)).collect();
+                if !caps.is_empty(){sum["suspected_fps_caps"]=json!(caps);series::warnings_for_caps(&mut sum);}
+            }
             let failed: Vec<Value> = side
                 .iter()
                 .filter(|r| r.verified == Some(false))

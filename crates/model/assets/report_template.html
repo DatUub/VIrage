@@ -871,6 +871,11 @@ footer .mark .url { color: var(--text-primary); font-weight: 600; margin-left: 1
     if (values.some(function (v) { return v === 'Varies within build' || v !== values[0]; })) return 'Port upscalers differ';
     return '';
   }
+  function capNote() {
+    const limited = [];
+    GROUPS.forEach((g,i) => { if (g.summary.suspected_fps_caps) limited.push(LETTERS[i] + ' ' + g.summary.suspected_fps_caps.join('/')); });
+    return limited.length ? 'Possible FPS limit · ' + limited.join(', ') : '';
+  }
   function portsText() {
     if (MANY) return GROUPS.length + ' builds';
     const seen = [];
@@ -1054,6 +1059,7 @@ footer .mark .url { color: var(--text-primary); font-weight: 600; margin-left: 1
     }
     const ports = portsText();
     if (!MANY && ports) meta.append(el('span', { class: 'chip', title: 'The port (build) of each side: the profile or label it was run with, and what the port reports about itself.', text: 'Port: ' + ports }));
+    if (capNote()) meta.append(el('span', { class: 'chip bad', text: capNote() }));
     const warning = portWarning();
     if (warning) meta.append(el('span', { class: 'chip muted', text: warning }));
     const res0 = sideRes(0);
@@ -2041,6 +2047,7 @@ footer .mark .url { color: var(--text-primary); font-weight: 600; margin-left: 1
     p.text(x0 + viW, y, fit(head + route, w - viW, 22, 700), { size: 22, weight: 700, fill: ink });
     y += 22;
     p.text(x0, y, fit('Route sha256 ' + first.route_sha.slice(0, 12) + '… · ' + RUNS.length + ' run files · generated ' + DATA.generated, w, 13), { size: 13, fill: ink2 });
+    if (capNote()) { y += 22; p.text(x0, y, fit(capNote(),w,13), {size:13,fill:inkOf('bad')}); }
     const list = selected().filter(function (q) { return q.r.dt.length; });
     y += 28;
     if (MANY) {
