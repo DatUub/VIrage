@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! One-file offline HTML report (`report.html`): interactive frame-time
 //! graph (overlay or side by side), percentile curve, memory telemetry,
-//! worst spikes and the A/B comparison of up to eight sides (ports).
+//! worst spikes and the A/B comparison of up to twenty sides (ports).
 //!
 //! The comparison graphic (a preview on the page, downloads as PNG and SVG)
 //! and the page footer end with one datasheet line at the bottom right:
@@ -30,9 +30,9 @@ use crate::{series, settings};
 const TEMPLATE: &str = include_str!("../assets/report_template.html");
 const DATA_MARKER: &str = "@@BENCHFLIGHT_DATA@@";
 /// Sides that can be compared (one categorical colour each).
-pub const MAX_GROUPS: usize = 8;
+pub const MAX_GROUPS: usize = 20;
 /// Side letters as the page shows them (`A` is the baseline).
-const LETTERS: &[u8; MAX_GROUPS] = b"ABCDEFGH";
+pub const LETTERS: &[u8; MAX_GROUPS] = b"ABCDEFGHIJKLMNOPQRST";
 
 /// Metrics copied per run into the page (`m` object).
 const RUN_METRICS: &[&str] = &[
@@ -214,7 +214,7 @@ fn port_text(d: &Value, folder: &str) -> Value {
         let parts = [Some(port.to_owned()), text("/port_settings/version").map(str::to_owned), text("/port_settings/commit").map(|c| c.chars().take(12).collect())];
         parts.into_iter().flatten().collect::<Vec<String>>()
     });
-    match (named, recorded) {
+    let name=match (named, recorded) {
         (Some(n), Some(r)) => {
             let new: Vec<&str> = r.iter().filter(|x| !plain(&n).contains(&plain(x))).map(String::as_str).collect();
             json!(if new.is_empty() { n } else { format!("{n} ({})", new.join(" ")) })
@@ -222,12 +222,19 @@ fn port_text(d: &Value, folder: &str) -> Value {
         (Some(n), None) => json!(n),
         (None, Some(r)) => json!(r.join(" ")),
         (None, None) => Value::Null,
-    }
+    };
+    if let Some(mode)=text("/native_mode") {
+        json!(format!("{} · {}",name.as_str().unwrap_or("Build"),mode.replace('_'," ")))
+    } else {name}
 }
 
 fn run_json(r: &ReportRun, group: usize) -> Value {
     let d = &r.doc;
     let s = |ptr: &str| d.pointer(ptr).and_then(Value::as_str).unwrap_or("").to_owned();
+    // A runtime in memory is not proof of use. Keep the port's own answer separate.
+    let reported = s("/port_settings/settings/upscaler");
+    let mode = s("/port_settings/settings/upscaler_mode");
+    let port_upscaler = (!reported.trim().is_empty()).then(|| format!("{reported} {mode}").trim().to_owned());
     let metrics: serde_json::Map<String, Value> = RUN_METRICS
         .iter()
         .map(|k| ((*k).to_owned(), d.get(*k).cloned().unwrap_or(Value::Null)))
@@ -267,6 +274,7 @@ fn run_json(r: &ReportRun, group: usize) -> Value {
             .filter(|b| !b.is_null())
             .map_or_else(|| "not sampled".to_owned(), crate::background::verdict_from_json),
         "story_intro": d.get("story_intro").cloned().unwrap_or(Value::Null),
+        "port_upscaler": port_upscaler,
         "upscalers": d
             .get("upscalers")
             .filter(|u| !u.is_null())
@@ -305,6 +313,7 @@ fn run_json(r: &ReportRun, group: usize) -> Value {
             "vram_budget_mb": d.pointer("/telemetry/vram_budget_mb").cloned().unwrap_or(Value::Null),
             "shared_vram_budget_mb": d.pointer("/telemetry/shared_vram_budget_mb").cloned().unwrap_or(Value::Null),
         },
+        "gpu_sensors":d.get("gpu_sensors"),
         "sys": system_json(d),
     })
 }
@@ -362,15 +371,26 @@ fn project_passes(d: &Value) -> Value {
     let Some(list) = d.get("passes").and_then(Value::as_array) else {
         return json!([]);
     };
+    // Subtract in integers before exposing seconds to JS. The absolute QPC
+    // stamps may exceed Number.MAX_SAFE_INTEGER; frame times use six decimals.
+    let origin = d
+        .pointer("/run/capture_start_qpc_ns")
+        .and_then(Value::as_u64);
     let projected: Vec<Value> = list
         .iter()
         .filter_map(|p| {
             let obj = p.as_object()?;
+            let offset = |key: &str| {
+                let ns = obj.get(key)?.as_u64()?.checked_sub(origin?)?;
+                Some(round(ns as f64 / 1e9, 6))
+            };
             let num = |k: &str| obj.get(k).and_then(Value::as_f64).filter(|v| v.is_finite());
             Some(json!({
                 "index": obj.get("index").and_then(Value::as_u64),
                 "name": obj.get("name").and_then(Value::as_str),
                 "frames": obj.get("frames").and_then(Value::as_u64),
+                "start_s": offset("capture_start_qpc_ns"),
+                "end_s": offset("capture_end_qpc_ns"),
                 "duration_s": num("duration_s"),
                 "avg_fps": num("avg_fps"),
                 "low_1pct_avg_fps": num("low_1pct_avg_fps"),
@@ -453,6 +473,7 @@ fn system_json(d: &Value) -> Value {
         (os, _) => os.map(str::to_owned),
     };
     json!({
+        "shader_heap_bytes": d.get("nvidia_shader_heap_bytes"),
         "cpu": text(sys.get("cpu")).map(cpu_short),
         "threads": sys.get("logical_cores").and_then(Value::as_u64).filter(|n| *n > 0),
         "ram_gib": whole_gib(sys.get("ram_mb").and_then(Value::as_u64)),
@@ -647,6 +668,10 @@ pub fn render_checked(runs: &[ReportRun], sides: &[SideCheck], generated_utc: &s
                 .map(|r| (r.file.clone(), r.doc.clone()))
                 .collect();
             let mut sum = series::series_summary(&docs, u32::try_from(planned).unwrap_or(u32::MAX), Vec::new());
+            if sum.get("suspected_fps_caps").is_none() {
+                let caps: std::collections::BTreeSet<_>=docs.iter().filter_map(|(_,d)| crate::report::suspected_cap(d)).collect();
+                if !caps.is_empty(){sum["suspected_fps_caps"]=json!(caps);series::warnings_for_caps(&mut sum);}
+            }
             let failed: Vec<Value> = side
                 .iter()
                 .filter(|r| r.verified == Some(false))
@@ -1046,9 +1071,14 @@ mod tests {
     #[test]
     fn input_limits() {
         assert!(render(&[], "x").is_err());
-        let many: Vec<ReportRun> = (0..9).map(|i| run(&format!("port{i}"), 1, 60.0, false, false)).collect();
-        assert!(render(&many, "x").unwrap_err().contains("at most 8"));
-        assert!(render(&many[..8], "x").is_ok());
+        let many: Vec<ReportRun> = (0..=MAX_GROUPS).map(|i| run(&format!("port{i}"), 1, 60.0, false, false)).collect();
+        assert!(render(&many, "x").unwrap_err().contains("at most 20"));
+        let page = render(&many[..MAX_GROUPS], "x").unwrap();
+        let data = data_of(&page);
+        assert_eq!(data["groups"].as_array().unwrap().len(), MAX_GROUPS);
+        assert_eq!(data["groups"][19]["name"], "port19");
+        assert!(data["groups"][19]["compare"].is_object());
+        assert_eq!(letter(19), 'T');
         // A run without CSV rows still renders (it appears in the tables only).
         let mut one = vec![run("solo", 1, 60.0, false, false)];
         one[0].frames.clear();
@@ -1219,6 +1249,27 @@ mod tests {
             assert!(!TEMPLATE.contains(sink), "{sink}");
         }
         assert!(TEMPLATE.contains("textContent"));
+    }
+
+    #[test]
+    fn html_pass_times_use_the_frame_clock_and_leave_gaps_alone() {
+        let start = 10_000_000_000_000_001u64;
+        let doc = json!({
+            "run": { "capture_start_qpc_ns": start },
+            "passes": [
+                { "capture_start_qpc_ns": start, "capture_end_qpc_ns": start + 1_200_000_000 },
+                { "capture_start_qpc_ns": start + 2_000_000_000, "capture_end_qpc_ns": start + 3_000_123_456 },
+                { "capture_start_qpc_ns": start - 1, "capture_end_qpc_ns": "unknown" }
+            ]
+        });
+        let p = project_passes(&doc);
+        assert_eq!(p[0]["start_s"], json!(0.0));
+        assert_eq!(p[0]["end_s"], json!(1.2));
+        assert_eq!(p[1]["start_s"], json!(2.0));
+        assert_eq!(p[1]["end_s"], json!(3.000123));
+        assert!(p[2]["start_s"].is_null() && p[2]["end_s"].is_null());
+        let missing = project_passes(&json!({ "passes": doc["passes"] }));
+        assert!(missing[0]["start_s"].is_null() && missing[0]["end_s"].is_null());
     }
 
     #[test]

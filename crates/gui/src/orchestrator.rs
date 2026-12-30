@@ -14,7 +14,14 @@ use std::time::Duration;
 
 use virage_model::config::local_absolute_dir;
 
-use crate::app_state::{PortProfile, RunMode, RunSettings, sanitize_label};
+use crate::app_state::{LaunchMode, PortProfile, RunMode, RunSettings, sanitize_label};
+
+pub fn heap_bytes(path:&Path)->Option<u32>{
+    #[cfg(windows)]
+    { virage_sys::shader_heap::shader_heap_bytes(path) }
+    #[cfg(not(windows))]
+    { let _=path; None }
+}
 
 /// One port process invocation inside a benchmark series.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -120,6 +127,15 @@ pub fn find_title_exe(game_dir: &Path) -> Option<PathBuf> {
 /// (unless the extra arguments already start with `run` or `play`).
 pub fn port_args(profile: &PortProfile, program: &Path) -> Result<Vec<String>, String> {
     let extra = split_args(&profile.extra_args)?;
+    if profile.launch_mode!=LaunchMode::Port {
+        if matches!(extra.first().map(String::as_str), Some("run" | "play")) || extra.iter().any(|a|a=="--execute"){
+            return Err("Remove launcher arguments from the native profile.".into());
+        }
+        if profile.launch_mode.game_var().is_some() && !Path::new(profile.game_dir.trim()).is_dir() {
+            return Err("Choose an existing read-only game folder for this native profile.".into());
+        }
+        return Ok(extra);
+    }
     if !is_title_runner(program)
         || matches!(extra.first().map(String::as_str), Some("run" | "play"))
     {
@@ -273,6 +289,12 @@ pub fn build_launch_plan(
         ];
         if !effective_label.is_empty() {
             env.push(("VIRAGE_LABEL".to_owned(), effective_label.clone()));
+        }
+        if profile.launch_mode!=LaunchMode::Port {
+            env.push(("VIRAGE_NATIVE_MODE".into(), profile.launch_mode.key().into()));
+            if let Some(key)=profile.launch_mode.game_var() {
+                env.push((key.into(),profile.game_dir.trim().into()));
+            }
         }
         env
     };
@@ -570,6 +592,7 @@ impl SeriesRunner {
                 // overrides from the parent shell so only this step's explicit
                 // launch plan applies.
                 for suffix in [
+                    "NATIVE_MODE",
                     "AUTO",
                     "AUTO_DELAY",
                     "EXIT",
@@ -594,6 +617,10 @@ impl SeriesRunner {
                 ] {
                     cmd.env_remove(format!("VIRAGE_{suffix}"));
                     cmd.env_remove(format!("BENCHFLIGHT_{suffix}"));
+                }
+                if step.env.iter().any(|(k,_)|k=="VIRAGE_NATIVE_MODE"){
+                    cmd.env_remove("LARP_GAME_DIR").env_remove("CLANCY_GAME_DIR");
+                    if let Some(parent)=step.program.parent().filter(|p|p.is_absolute()) {cmd.current_dir(parent);}
                 }
                 for (k, v) in &step.env {
                     cmd.env(k, v);
@@ -761,6 +788,43 @@ mod tests {
     use std::collections::HashMap;
     use virage_model::config::{Config, OverlayMode, RunKind};
     use virage_model::settings::Preset;
+
+    #[test]
+    fn native_modes_are_explicit_and_scoped_to_one_plan() {
+        // The game directory must exist on this host. The planned series path
+        // is a Windows path even on Linux CI and is never opened by this test.
+        let game_dir = std::env::temp_dir();
+        let series_dir = Path::new(r"D:\Results\native");
+        for mode in [LaunchMode::Hustler, LaunchMode::Clancy, LaunchMode::NativeLocal] {
+            let mut profile = PortProfile {
+                port_exe: "tequila.exe".into(),
+                game_dir: game_dir.display().to_string(),
+                launch_mode: mode,
+                ..Default::default()
+            };
+            assert_eq!(PortProfile::from_json(&profile.to_json()).launch_mode, mode);
+            let steps = build_launch_plan(&profile, &RunSettings::default(), series_dir).unwrap();
+            assert!(!steps.is_empty());
+            for step in steps {
+                assert!(step.args.is_empty());
+                assert!(step.env.contains(&("VIRAGE_NATIVE_MODE".into(), mode.key().into())));
+                for key in ["CLANCY_GAME_DIR", "LARP_GAME_DIR"] {
+                    assert_eq!(
+                        step.env.contains(&(key.into(), profile.game_dir.clone())),
+                        Some(key) == mode.game_var()
+                    );
+                }
+            }
+            profile.extra_args = "run title.exe --execute".into();
+            assert!(port_args(&profile, Path::new("tequila.exe")).is_err());
+            profile.game_dir.clear();
+            profile.extra_args.clear();
+            assert_eq!(
+                port_args(&profile, Path::new("tequila.exe")).is_ok(),
+                mode == LaunchMode::NativeLocal
+            );
+        }
+    }
 
     fn sample_profile() -> PortProfile {
         PortProfile {

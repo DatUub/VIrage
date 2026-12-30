@@ -84,3 +84,22 @@ or `--load-dlls-env`) loads it even earlier. With a very fast port and
 
 See [Diagnose a flyover freeze](development.md#diagnose-a-flyover-freeze).
 
+
+## Native profile fails at launch
+
+Check that the selected .exe is the built program. Remove run, play and --execute from
+the extra arguments. Check the read-only game folder for the selected mode and choose
+a separate mods directory. The profile does not build the executable or change global
+environment variables. A complete flight and clean exit on each port still need validation.
+
+## NVIDIA shader heap (#200)
+
+Use VIrage-App check-heap with the executable path to query its driver profile.
+The Test page reads the selected programs and lets you refresh the values. The DLL
+records the actual host's setting at startup (which may differ for a launcher).
+The optional nvidia_shader_heap_bytes value is in bytes. Null means unavailable,
+including profiles without a reported setting. No profile is created or modified.
+The 2048 MiB warning is advisory for ports that request that much memory.
+The per-program heap is separate from the disk shader cache.
+
+Idea credit to Meridian. The read-only implementation uses NVIDIA NVAPI DRS.

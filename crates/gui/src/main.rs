@@ -30,6 +30,7 @@ mod gui_theme;
 mod installer;
 mod orchestrator;
 mod results;
+mod share;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -66,6 +67,13 @@ VIrage-App resolve-track <track.toml> [--json]
     Resolves a VIrage track (includes, overrides, passes) and prints its passes
     and track_sha256 as JSON (schema virage.resolved_track v1). Exit code 2 when
     the track is invalid; the message names the mistake.
+
+VIrage-App export-zip <series> [--screenshots] [--out <new.zip>]
+    Preview the verified file list and archive size. Supply --out to save.
+    Verify a shared archive directly with VIrage-App verify <file.zip>.
+
+VIrage-App check-heap <program.exe>
+    Read the NVIDIA shader heap for a program. Null means unavailable.
 
 VIrage-App check-ini <VIrage.ini>
     Prints every setting as VIrage reads the file (defaults filled in) and
@@ -158,7 +166,9 @@ enum Command {
     Gui,
     Verify(VerifyArgs),
     Report(ReportArgs),
+    Share(PathBuf, bool, Option<PathBuf>),
     CheckIni(PathBuf),
+    CheckHeap(PathBuf),
     ResolveTrack(PathBuf),
     CheckIdle(CheckIdleArgs),
     Help,
@@ -214,6 +224,20 @@ fn parse_args(args: &[String]) -> Result<Command, UsageError> {
             }
             Ok(Command::Verify(a))
         }
+        "export-zip" => {
+            let Some((folder,options))=rest.split_first() else{return err("Choose a series folder");};
+            let mut out=None;
+            let mut shots=false;
+            let mut args=options.iter();
+            while let Some(arg)=args.next(){
+                match arg.as_str(){
+                    "--screenshots"=>shots=true,
+                    "--out" if out.is_none()=>{let Some(file)=args.next() else{return err("Missing output ZIP path")};out=Some(PathBuf::from(file));}
+                    _=>return err("Use --screenshots or --out <new.zip>"),
+                }
+            }
+            Ok(Command::Share(PathBuf::from(folder),shots,out))
+        }
         "report" => {
             let mut a = ReportArgs::default();
             let mut it = rest.iter();
@@ -241,6 +265,10 @@ fn parse_args(args: &[String]) -> Result<Command, UsageError> {
                 Ok(Command::ResolveTrack(PathBuf::from(file)))
             }
             _ => err("resolve-track needs exactly one track .toml (and optionally --json)"),
+        },
+        "check-heap" => match rest {
+            [file] => Ok(Command::CheckHeap(PathBuf::from(file))),
+            _ => err("check-heap needs exactly one executable path"),
         },
         "check-ini" => match rest {
             [file] => Ok(Command::CheckIni(PathBuf::from(file))),
@@ -739,6 +767,8 @@ fn verify_paths(a: &VerifyArgs) -> Result<(String, bool), UsageError> {
     for p in &a.paths {
         let (t, passed) = if p.is_dir() {
             verify_track_or_series(p, a)?
+        } else if share::is_zip(p) {
+            share::verify_zip(p,a).map_err(|e|UsageError(e.to_string()))?
         } else if name_of(p) == "series_summary.json" {
             verify_folder(p.parent().unwrap_or(Path::new(".")), a)?
         } else {
@@ -854,6 +884,17 @@ fn run(args: &[String]) -> Result<bool, CliError> {
             let (text, ok) = verify_paths(&a)?;
             print!("{text}");
             Ok(ok)
+        }
+        Command::Share(path,images,out)=>{
+            let preview=share::prepare(&path,images).map_err(|e|CliError::Runtime(e.to_string()))?;
+            for (file,size) in &preview.files {println!("{file}   {size} bytes");}
+            println!("Verified ZIP · {} files · {} bytes",preview.files.len(),preview.bytes);
+            if let Some(out)=out {preview.save(&out).map_err(|e|CliError::Runtime(e.to_string()))?;}
+            Ok(true)
+        }
+        Command::CheckHeap(path) => {
+            println!("{}", serde_json::json!({"nvidia_shader_heap_bytes":crate::orchestrator::heap_bytes(&path)}));
+            Ok(true)
         }
         Command::CheckIni(path) => {
             let text = std::fs::read_to_string(&path)

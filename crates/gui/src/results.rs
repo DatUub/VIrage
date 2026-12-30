@@ -317,6 +317,9 @@ pub fn compare_selected_settings(rows: &[SeriesRow]) -> Option<ComparisonPreview
 
     for row in &checked {
         sides.push(row.name.clone());
+        if let Some(cap)=row.valid_docs.iter().find_map(|(_,d)|virage_model::report::suspected_cap(d)) {
+            warnings.push(format!("{} · Possible {cap} fps limit. Compare uncapped runs.",row.name));
+        }
         routes.insert(row.route.as_str());
         for h in &row.route_sha256 {
             route_hashes.insert(h.as_str());
@@ -335,6 +338,9 @@ pub fn compare_selected_settings(rows: &[SeriesRow]) -> Option<ComparisonPreview
                 pairs.push((label.as_str(), doc));
             }
         }
+    }
+    if checked.iter().flat_map(|r|r.valid_docs.iter().map(|(_,d)|d["native_mode"].as_str().unwrap_or("standard or unknown"))).collect::<BTreeSet<_>>().len()>1 {
+        warnings.push("Different native launch modes or an unrecorded mode. Check each build.".into());
     }
     if routes.len() > 1 {
         warnings.push(format!(
@@ -474,7 +480,10 @@ mod tests {
         rows[0].story_intro = "not_running, unknown".to_owned();
         rows[0].story_intro_running = false;
         let cmp = compare_selected_settings(&rows).expect("2 selected rows produce comparison");
-        assert!(cmp.warnings.is_empty(), "{:?}", cmp.warnings);
+        assert_eq!(cmp.warnings.len(),2,"{:?}",cmp.warnings);
+        for fps in [48,60] {
+            assert!(cmp.warnings.iter().any(|w|w.contains(&format!("Possible {fps} fps limit")) && !w.contains("story_intro")));
+        }
 
         // A side with zero valid measured docs must force SETTINGS UNKNOWN, not SINGLE RUN.
         let mut empty_side = rows[1].clone();
