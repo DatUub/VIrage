@@ -320,7 +320,7 @@ powershell -ExecutionPolicy Bypass -File tools\package.ps1 -Headless
 VIrage's full Git history is mirrored on [Radicle](https://radicle.dev), a peer-to-peer code network. If this GitHub repository ever becomes unavailable, the code, all branches and all release tags stay available there.
 
 - **Repository ID:** `rad:z3bSg6zb7w1REcpgmD8Uxxmaw3c9A`
-- **Browse it:** <https://radicle.network/nodes/radicle.nvds.be/rad:z3bSg6zb7w1REcpgmD8Uxxmaw3c9A>
+- **Browse it:** each server below keeps its own copy, so if one is offline or late, try another: [radicle.jobby.work](https://radicle.network/nodes/radicle.jobby.work/rad:z3bSg6zb7w1REcpgmD8Uxxmaw3c9A), [radicle.blackprism.org](https://radicle.network/nodes/radicle.blackprism.org/rad:z3bSg6zb7w1REcpgmD8Uxxmaw3c9A) or [radicle.jarg.io](https://radicle.network/nodes/radicle.jarg.io/rad:z3bSg6zb7w1REcpgmD8Uxxmaw3c9A).
 - **Clone it** (needs the [Radicle CLI](https://radicle.dev/install)): `rad clone rad:z3bSg6zb7w1REcpgmD8Uxxmaw3c9A`
 - **Help keep it online:** `rad seed rad:z3bSg6zb7w1REcpgmD8Uxxmaw3c9A` on any machine running a Radicle node.
 
