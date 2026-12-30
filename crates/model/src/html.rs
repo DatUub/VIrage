@@ -313,6 +313,7 @@ fn run_json(r: &ReportRun, group: usize) -> Value {
             "vram_budget_mb": d.pointer("/telemetry/vram_budget_mb").cloned().unwrap_or(Value::Null),
             "shared_vram_budget_mb": d.pointer("/telemetry/shared_vram_budget_mb").cloned().unwrap_or(Value::Null),
         },
+        "gpu_sensors":d.get("gpu_sensors"),
         "sys": system_json(d),
     })
 }

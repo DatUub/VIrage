@@ -30,7 +30,7 @@ pub fn process_memory() -> Option<(f64, f64)> {
 /// Collects the samples of one run.
 pub struct Sampler {
     adapter: Option<Adapter>,
-    telemetry: Telemetry,
+    pub(crate) telemetry: Telemetry,
     next_t: f64,
 }
 

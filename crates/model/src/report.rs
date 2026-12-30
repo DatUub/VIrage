@@ -229,6 +229,7 @@ pub struct TelemetrySample {
 /// Memory telemetry sampled every [`TELEMETRY_INTERVAL_S`] during the flight.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Telemetry {
+    pub gpu: crate::gpu::Readings,
     /// `dxgi+psapi`, `psapi` (no DXGI adapter usable) or empty (not sampled).
     pub source: String,
     /// The adapter the VRAM values belong to.
@@ -1182,6 +1183,7 @@ impl RunReport {
         // Free text (notes, reasons) may quote a path: no account name.
         crate::privacy::redact_json(&mut doc);
         doc["native_mode"]=json!(self.native_mode);
+        doc["gpu_sensors"]=self.telemetry.gpu.to_json();
         doc["nvidia_shader_heap_bytes"]=json!(self.nvidia_shader_heap_bytes);
         doc["suspected_fps_cap"] = json!(suspected_cap(&doc));
         let hash = report_sha256(&doc);
@@ -1457,6 +1459,7 @@ pub fn finish_run(report: &mut RunReport, frames: &[FrameSample], config: &Confi
     // watchdog keeps sampling until it fires) are not of the measurement.
     let end_s = frames.last().map_or(0.0, |f| f.elapsed_ms / 1000.0);
     let before = report.telemetry.samples.len();
+    report.telemetry.gpu.samples.retain(|(t,_)|*t<=end_s);
     report.telemetry.samples.retain(|s| s.t_s <= end_s + TELEMETRY_INTERVAL_S);
     let late_memory = before - report.telemetry.samples.len();
     let late_background = report.background.as_mut().map_or(0, |b| {
@@ -1891,6 +1894,7 @@ pub fn validate_run(doc: &Value) -> Result<(), Vec<String>> {
     {
         errs.push("suspected_fps_cap disagrees with the frame statistics".into());
     }
+    if !crate::gpu::valid(&doc["gpu_sensors"]){errs.push("invalid GPU readings or summary".into());}
     if let Some(bytes)=doc.get("nvidia_shader_heap_bytes") && !bytes.is_null() && bytes.as_u64().and_then(|v|u32::try_from(v).ok()).is_none() {
         errs.push("invalid nvidia_shader_heap_bytes".into());
     }
@@ -2101,6 +2105,7 @@ pub(crate) mod tests {
 
     pub(crate) fn sample_telemetry() -> Telemetry {
         Telemetry {
+            gpu: Default::default(),
             source: "dxgi+psapi".into(),
             adapter: "Test GPU".into(),
             vram_budget_mb: Some(7800.0),
