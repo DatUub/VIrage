@@ -138,7 +138,9 @@ impl CompanionApp {
             {
                 continue;
             }
-            if base.valid_docs[0].1["native_mode"] != r.valid_docs[0].1["native_mode"] {continue;}
+            if base.valid_docs[0].1["native_mode"] != r.valid_docs[0].1["native_mode"] {
+                continue;
+            }
             if a.upscaler != b.upscaler || a.upscaler.contains(" / ") {
                 continue;
             }
@@ -556,6 +558,9 @@ impl CompanionApp {
                     false,
                 ) {
                     self.verify_one(dirs[0].clone());
+                }
+                if count == 1 && action(ui, p, "Export ZIP", true, false) {
+                    self.workspace.share = Some(ShareDialog::new(dirs[0].clone(), false));
                 }
                 if count == 1 && action(ui, p, "Match settings", true, false) {
                     self.select_matches(false);
@@ -1342,17 +1347,38 @@ fn scene_bars(ui: &mut Ui, p: &Palette, groups: &[Vec<&SeriesRow>]) {
 fn hardware(ui: &mut Ui, p: &Palette, d: &Value) {
     ui.add_space(18.);
     heading(ui, p, "Hardware");
-    if let Some(values)=d["gpu_sensors"]["summary"].as_object(){
-        small(ui,p,"GPU · Mean / peak of this run");
-        for (key,unit) in [("temperature_c","°C"),("graphics_mhz","MHz core"),("memory_mhz","MHz memory"),("power_w","W")] {
-            if let Some(v)=values.get(key){
-                ui.label(format!("{} / {} {unit}",value(v["mean"].as_f64()),value(v["max"].as_f64())));
+    if let Some(values) = d["gpu_sensors"]["summary"].as_object() {
+        small(ui, p, "GPU · Mean / peak of this run");
+        for (key, unit) in [
+            ("temperature_c", "°C"),
+            ("graphics_mhz", "MHz core"),
+            ("memory_mhz", "MHz memory"),
+            ("power_w", "W"),
+        ] {
+            if let Some(v) = values.get(key) {
+                ui.label(format!(
+                    "{} / {} {unit}",
+                    value(v["mean"].as_f64()),
+                    value(v["max"].as_f64())
+                ));
             }
         }
-        let gpu=&d["gpu_sensors"];
-        ui.colored_label(if gpu["non_default_limit"]==true {p.amber}else{p.text_secondary},
-            format!("Power limit / default   {} / {} W",value(gpu["power_limit_w"].as_f64()),value(gpu["default_power_limit_w"].as_f64())));
-    } else {small(ui,p,"GPU sensors · Not available");}
+        let gpu = &d["gpu_sensors"];
+        ui.colored_label(
+            if gpu["non_default_limit"] == true {
+                p.amber
+            } else {
+                p.text_secondary
+            },
+            format!(
+                "Power limit / default   {} / {} W",
+                value(gpu["power_limit_w"].as_f64()),
+                value(gpu["default_power_limit_w"].as_f64())
+            ),
+        );
+    } else {
+        small(ui, p, "GPU sensors · Not available");
+    }
     let Some(t) = d.get("telemetry") else { return };
     let cols = t["columns"].as_array();
     let data = t["series"].as_array();
@@ -1468,6 +1494,54 @@ impl CompanionApp {
         rows.sort_by(|a, b| a.name.cmp(&b.name));
         rows
     }
+    pub(super) fn share_dialog(&mut self, ctx: &egui::Context) {
+        let Some(mut dialog) = self.workspace.share.take() else {
+            return;
+        };
+        let mut close = false;
+        let mut saved = None;
+        egui::Modal::new(egui::Id::new("share_zip")).show(ctx,|ui|{
+            ui.set_width((ctx.content_rect().width()-90.).clamp(240.,500.));
+            ui.heading("Share a verified series");
+            ui.label("The ZIP includes a new offline report and filtered copies of the measurements. Your originals stay in place.");
+            if ui.checkbox(&mut dialog.images,"Include screenshots").changed() {
+                dialog=ShareDialog::new(dialog.dir.clone(),dialog.images);
+            }
+            if dialog.images{ui.label("Check the images for personal details before sharing. Pixels are not redacted.");}
+            if let Some(rx)=&dialog.pending {
+                match rx.try_recv(){
+                    Ok(preview)=>{dialog.ready=Some(preview);dialog.pending=None;},
+                    Err(std::sync::mpsc::TryRecvError::Disconnected)=>{dialog.ready=Some(Err("Export worker stopped.".into()));dialog.pending=None;},
+                    Err(std::sync::mpsc::TryRecvError::Empty)=>{ui.spinner();ui.label("Preparing and verifying the ZIP…");ctx.request_repaint_after(std::time::Duration::from_millis(100));}
+                }
+            }
+            if let Some(ready)=&dialog.ready{
+                match ready {
+                    Err(e)=>{ui.label(e);}
+                    Ok(preview)=>{
+                        ui.strong(format!("{} files · {:.2} MiB compressed",preview.files.len(),preview.bytes as f64/1048576.));
+                        egui::ScrollArea::vertical().max_height(ctx.content_rect().height()*0.32).show(ui,|ui|{
+                            for (name,size) in &preview.files{ui.label(format!("{name}    ·    {size} bytes"));}
+                        });
+                        if ui.button("Save ZIP…").clicked() && let Some(path)=rfd::FileDialog::new().set_title("Save a new ZIP").add_filter("ZIP archive",&["zip"]).set_file_name("VIrage-series.zip").save_file(){
+                            match preview.save(&path) {
+                                Ok(())=>{saved=Some(path); close=true;},
+                                Err(e)=>{dialog.error=format!("{e} · Choose a new file name.");}
+                            }
+                        }
+                    }
+                }
+            }
+            if !dialog.error.is_empty(){ui.label(&dialog.error);}
+            if ui.button("Cancel").clicked() || ctx.input(|i|i.key_pressed(egui::Key::Escape)){close=true;}
+        });
+        if !close {
+            self.workspace.share = Some(dialog);
+        }
+        if let Some(path) = saved {
+            self.set_ok(format!("Verified ZIP saved to {}", path.display()));
+        }
+    }
     pub(super) fn detail_screen(&mut self, ui: &mut Ui, p: &Palette) {
         let Some(index) = self
             .results
@@ -1516,6 +1590,9 @@ impl CompanionApp {
                 false,
             ) {
                 self.export(vec![dir.clone()]);
+            }
+            if action(ui, p, "Export ZIP", true, false) {
+                self.workspace.share = Some(ShareDialog::new(dir.clone(), false));
             }
             if let Some(report) = self
                 .workspace
@@ -1568,8 +1645,12 @@ impl CompanionApp {
                     },
                 );
             });
-            if let Some(cap)=r.valid_docs.iter().find_map(|(_,d)|virage_model::report::suspected_cap(d)){
-                ui.colored_label(p.amber,format!("Possible {cap} fps limit"));
+            if let Some(cap) = r
+                .valid_docs
+                .iter()
+                .find_map(|(_, d)| virage_model::report::suspected_cap(d))
+            {
+                ui.colored_label(p.amber, format!("Possible {cap} fps limit"));
             }
             summary_metric(ui, p, "1% low fps", value(r.low_1pct_fps));
             summary_metric(ui, p, "P99 ms", value(r.p99_ms));
@@ -2043,5 +2124,29 @@ impl CompanionApp {
         ui.collapsing("All numbers, settings and CSV export", |ui| {
             self.ui_matrix_details(ui, p)
         });
+    }
+}
+
+pub(super) struct ShareDialog {
+    dir: PathBuf,
+    images: bool,
+    pending: Option<std::sync::mpsc::Receiver<Result<crate::share::Preview, String>>>,
+    ready: Option<Result<crate::share::Preview, String>>,
+    error: String,
+}
+impl ShareDialog {
+    fn new(dir: PathBuf, images: bool) -> Self {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let source = dir.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(crate::share::prepare(&source, images).map_err(|e| e.to_string()));
+        });
+        Self {
+            dir,
+            images,
+            pending: Some(rx),
+            ready: None,
+            error: String::new(),
+        }
     }
 }

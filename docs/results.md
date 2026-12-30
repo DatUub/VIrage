@@ -112,3 +112,20 @@ AMD [ADLX metrics](https://gpuopen.com/manuals/adlx/adlx-sdk-references/adlx-int
 and Intel [IGCL telemetry](https://github.com/intel/drivers.gpu.control-library/tree/master/Samples/Telemetry_Samples)
 are candidates for separate backends. Both currently show unavailable. The change
 adds optional fields to run.v1, so old files continue to work. Idea credit to Meridian.
+
+## Share one verified series (#203)
+
+In Results choose one series or open its detail view and select Export ZIP.
+From the command line use VIrage-App export-zip with a single series folder.
+For a multi-pass track select one pass folder. Omit --out for a preview.
+With --out a new file is required. Add --screenshots to include the verified PNGs.
+
+The app checks the source, stages only run JSON, matching CSV, the recorded flight
+file when present, the summary and optional referenced images. It strips labels, free-form notes, host executable names and account or PC fields, replaces series IDs and absolute paths without querying the local user, rebuilds checksums,
+the prewarm link, summary and HTML, then checks the archive again. The copy
+has different hashes from the original. It does not certify the identity of
+the sender. Review custom port manifests, route names and screenshot pixels before sending. The app cannot detect arbitrary personal text in these.
+No old HTML, logs, saves, memory dumps or game executables are copied.
+A failed check stops the export. Clear identifiers in private labels at source
+when necessary. Verification accepts a flat ZIP with at most 512 entries and
+512 MiB of expanded data. Use VIrage-App verify with its file name.
