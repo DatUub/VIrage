@@ -646,6 +646,7 @@ pub struct RunReport {
     pub passes: Vec<PassSummary>,
     /// The port's own settings for this run (`docs/port-settings.md`);
     /// `None` when not recorded.
+    pub native_mode: Option<String>,
     pub port_settings: Option<crate::port_settings::PortSettings>,
     /// External collector metrics summarized over this run's sample window
     /// `[capture_start_qpc_ns, capture_end_qpc_ns)` (`docs/collectors.md`).
@@ -1179,6 +1180,7 @@ impl RunReport {
         });
         // Free text (notes, reasons) may quote a path: no account name.
         crate::privacy::redact_json(&mut doc);
+        doc["native_mode"]=json!(self.native_mode);
         doc["suspected_fps_cap"] = json!(suspected_cap(&doc));
         let hash = report_sha256(&doc);
         doc["integrity"]["report_sha256"] = json!(hash);
@@ -1886,6 +1888,9 @@ pub fn validate_run(doc: &Value) -> Result<(), Vec<String>> {
         && *cap != json!(suspected_cap(doc))
     {
         errs.push("suspected_fps_cap disagrees with the frame statistics".into());
+    }
+    if let Some(mode)=doc.get("native_mode") && !mode.is_null() && !matches!(mode.as_str(),Some("native_hustler"|"native_clancy"|"native_local")) {
+        errs.push("unknown native mode".into());
     }
     match doc.get("story_intro") {
         None | Some(Value::Null) => {}

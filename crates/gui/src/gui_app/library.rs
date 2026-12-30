@@ -114,6 +114,9 @@ fn entry(row: &SeriesRow, names: &[String], cfg: &GuiConfig) -> Entry {
         if !e.version.is_empty() && !e.build.contains(&e.version) {
             e.build.push_str(&format!(" · {}", e.version));
         }
+        if let Some(native)=doc["native_mode"].as_str(){
+            e.build.push_str(&format!(" · {}",native.replace('_'," ")));
+        }
         e.date = item_text(doc, "/run/started_utc");
         e.preset = item_text(doc, "/config/preset");
         let mut settings = BTreeSet::new();

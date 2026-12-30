@@ -214,7 +214,7 @@ fn port_text(d: &Value, folder: &str) -> Value {
         let parts = [Some(port.to_owned()), text("/port_settings/version").map(str::to_owned), text("/port_settings/commit").map(|c| c.chars().take(12).collect())];
         parts.into_iter().flatten().collect::<Vec<String>>()
     });
-    match (named, recorded) {
+    let name=match (named, recorded) {
         (Some(n), Some(r)) => {
             let new: Vec<&str> = r.iter().filter(|x| !plain(&n).contains(&plain(x))).map(String::as_str).collect();
             json!(if new.is_empty() { n } else { format!("{n} ({})", new.join(" ")) })
@@ -222,7 +222,10 @@ fn port_text(d: &Value, folder: &str) -> Value {
         (Some(n), None) => json!(n),
         (None, Some(r)) => json!(r.join(" ")),
         (None, None) => Value::Null,
-    }
+    };
+    if let Some(mode)=text("/native_mode") {
+        json!(format!("{} · {}",name.as_str().unwrap_or("Build"),mode.replace('_'," ")))
+    } else {name}
 }
 
 fn run_json(r: &ReportRun, group: usize) -> Value {

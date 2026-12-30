@@ -103,6 +103,31 @@ impl LoadMode {
     }
 }
 
+/// Explicit profile choice. Some native builds have the same executable name
+/// as the launcher. Never infer the launch contract from that name alone.
+#[derive(Clone,Copy,Debug,Default,PartialEq,Eq)]
+pub enum LaunchMode {
+    #[default]
+    Port,
+    Hustler,
+    Clancy,
+    NativeLocal,
+}
+impl LaunchMode {
+    pub fn key(self) -> &'static str {
+        match self { Self::Port=>"port", Self::Hustler=>"native_hustler", Self::Clancy=>"native_clancy", Self::NativeLocal=>"native_local" }
+    }
+    pub fn parse(key:&str)->Self {
+        match key { "native_hustler"=>Self::Hustler, "native_clancy"=>Self::Clancy,"native_local"=>Self::NativeLocal,_=>Self::Port }
+    }
+    pub fn game_var(self)->Option<&'static str>{
+        match self { Self::Clancy=>Some("CLANCY_GAME_DIR"),Self::Hustler=>Some("LARP_GAME_DIR"),_=>None }
+    }
+    pub fn title(self)->&'static str {
+        match self {Self::Port=>"Standard port",Self::Hustler=>"Native · Hustler (LARP_GAME_DIR)", Self::Clancy=>"Native · Clancy (CLANCY_GAME_DIR)",Self::NativeLocal=>"Native · Assets next to executable"}
+    }
+}
+
 /// One port installation profile managed by the runner.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PortProfile {
@@ -114,6 +139,7 @@ pub struct PortProfile {
     pub game_dir: String,
     pub extra_args: String,
     pub load_mode: LoadMode,
+    pub launch_mode: LaunchMode,
     pub label: String,
 }
 
@@ -126,6 +152,7 @@ impl Default for PortProfile {
             game_dir: String::new(),
             extra_args: String::new(),
             load_mode: LoadMode::ModsFolder,
+            launch_mode: LaunchMode::Port,
             label: String::new(),
         }
     }
@@ -140,6 +167,7 @@ impl PortProfile {
             "game_dir": self.game_dir,
             "extra_args": self.extra_args,
             "load_mode": self.load_mode.key(),
+            "launch_mode":self.launch_mode.key(),
             "label": self.label,
         })
     }
@@ -152,6 +180,7 @@ impl PortProfile {
             mods_dir: s("mods_dir", ""),
             game_dir: s("game_dir", ""),
             extra_args: s("extra_args", ""),
+            launch_mode: LaunchMode::parse(&s("launch_mode","port")),
             load_mode: v
                 .get("load_mode")
                 .and_then(Value::as_str)
@@ -701,6 +730,7 @@ mod tests {
                     game_dir: r"D:\Games\TitleReadOnly".into(),
                     extra_args: "--windowed --mods-dir mods".into(),
                     load_mode: LoadMode::ModsFolder,
+            launch_mode: LaunchMode::Port,
                     label: "legend-dlss".into(),
                 },
                 PortProfile {
@@ -710,6 +740,7 @@ mod tests {
                     game_dir: r"D:\Games\TitleReadOnly".into(),
                     extra_args: String::new(),
                     load_mode: LoadMode::ModsFolder,
+            launch_mode: LaunchMode::Port,
                     label: "victory-native".into(),
                 },
             ],

@@ -1240,10 +1240,22 @@ impl CompanionApp {
                             ui, p, PathField::Mods, &mut prof.mods_dir, "Choose or paste a mods folder", field_w,
                         );
                         ui.add_space(6.0);
+                        use crate::app_state::LaunchMode;
+                        ui.horizontal_wrapped(|ui|{
+                            field_label(ui,p,"Launch mode");
+                            egui::ComboBox::from_id_salt("launch_contract").selected_text(prof.launch_mode.title()).show_ui(ui,|ui|{
+                                for mode in [LaunchMode::Port,LaunchMode::Hustler,LaunchMode::Clancy,LaunchMode::NativeLocal] {
+                                    changed |= ui.selectable_value(&mut prof.launch_mode,mode,mode.title()).changed();
+                                }
+                            });
+                        });
+                        if prof.launch_mode!=LaunchMode::Port {
+                            ui.colored_label(p.amber,"Experimental · Select the built executable. No launcher arguments are added.");
+                        }
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 6.0;
-                            let game_needed =
-                                crate::orchestrator::is_title_runner(Path::new(prof.port_exe.trim()));
+                            let game_needed = prof.launch_mode.game_var().is_some() ||
+                                (prof.launch_mode==LaunchMode::Port && crate::orchestrator::is_title_runner(Path::new(prof.port_exe.trim())));
                             field_label(
                                 ui,
                                 p,
@@ -1257,7 +1269,7 @@ impl CompanionApp {
                             );
                         });
                         changed |= self.picker.edit(
-                            ui, p, PathField::Game, &mut prof.game_dir, game_folder_hint(&prof.port_exe), field_w,
+                            ui, p, PathField::Game, &mut prof.game_dir, if prof.launch_mode==LaunchMode::Port {game_folder_hint(&prof.port_exe)} else {"Game assets (read-only)"}, field_w,
                         );
                         ui.add_space(6.0);
 
