@@ -32,7 +32,12 @@ impl Preview {
         )?;
         std::io::copy(&mut fs::File::open(&self.zip)?, &mut file)?;
         file.as_file().sync_all()?;
-        file.persist_noclobber(out)?;
+        if let Err(e) = file.persist_noclobber(out) {
+            if e.error.kind() == std::io::ErrorKind::AlreadyExists {
+                return Err("This ZIP already exists. Choose a different name. No file was replaced.".into());
+            }
+            return Err(e.into());
+        }
         Ok(())
     }
 }
@@ -389,7 +394,10 @@ mod tests {
             let preview = prepare(dir, shots).unwrap();
             let out = target.path().join(format!("share-{shots}.zip"));
             preview.save(&out).unwrap();
-            assert!(preview.save(&out).is_err());
+            let original = fs::read(&out).unwrap();
+            let err = preview.save(&out).unwrap_err();
+            assert!(err.to_string().contains("already exists"), "{err}");
+            assert_eq!(fs::read(&out).unwrap(), original);
             assert!(verify_zip(&out, &VerifyArgs::default()).unwrap().1);
             let mut z = ZipArchive::new(fs::File::open(&out).unwrap()).unwrap();
             assert_eq!(z.file_names().any(|name| name == "shot.png"), shots);
