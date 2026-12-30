@@ -9,6 +9,7 @@
 mod library;
 mod manager;
 mod picker;
+mod wordmark;
 mod workspace;
 use workspace::Workspace;
 

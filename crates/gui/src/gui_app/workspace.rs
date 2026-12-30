@@ -222,37 +222,8 @@ impl CompanionApp {
         ui.spacing_mut().item_spacing.y = 4.;
         ui.horizontal(|ui| {
             ui.add_space(5.);
-            ui.spacing_mut().item_spacing.x = 0.;
-            let (r, _) = ui.allocate_exact_size(
-                Vec2::new(42., if compact { 36. } else { 52. }),
-                Sense::hover(),
-            );
-            let y = r.center().y;
-            let x = r.left();
-            let color = if p.dark {
-                p.accent
-            } else {
-                Color32::from_rgb(116, 137, 0)
-            };
-            ui.painter().add(egui::Shape::line(
-                vec![
-                    Pos2::new(x, y - 7.),
-                    Pos2::new(x + 11., y - 7.),
-                    Pos2::new(x + 20., y + 7.),
-                    Pos2::new(x + 30., y - 7.),
-                ],
-                Stroke::new(4.0_f32, color),
-            ));
-            ui.painter().rect_filled(
-                Rect::from_center_size(Pos2::new(x + 37., y), Vec2::new(5., 18.)),
-                0,
-                color,
-            );
-            ui.label(
-                RichText::new("rage")
-                    .font(font_bold(24.))
-                    .color(p.text_primary),
-            );
+            ui.set_min_height(if compact { 36. } else { 52. });
+            wordmark::show(ui, p);
         });
         ui.add_space(if compact { 2. } else { 10. });
         for (tab, name, icon) in [
@@ -832,10 +803,6 @@ impl CompanionApp {
 
     fn test_screen(&mut self, ui: &mut Ui, p: &Palette) {
         let running = self.runner.as_ref().is_some_and(SeriesRunner::is_running);
-        if !running && !self.queue_running && !self.queue_waiting_idle {
-            let selected=self.workspace.builds.iter().copied().collect::<Vec<_>>();
-            self.show_shader_heap(ui,p,&selected);
-        }
         ui.horizontal_wrapped(|ui| {
             title(ui, p, "Choose what to test");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1001,6 +968,13 @@ impl CompanionApp {
             && let Some(&next) = self.workspace.builds.first()
         {
             self.config.selected_profile = next;
+        }
+        if !running && !self.queue_running && !self.queue_waiting_idle
+            && !self.workspace.builds.is_empty()
+        {
+            ui.add_space(6.);
+            let selected = self.workspace.builds.iter().copied().collect::<Vec<_>>();
+            self.show_shader_heap(ui, p, &selected);
         }
         ui.add_space(20.);
         let before = self.config.settings.clone();

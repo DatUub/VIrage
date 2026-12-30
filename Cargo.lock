@@ -2706,7 +2706,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "virage-asi"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "png",
  "serde_json",
@@ -2718,7 +2718,7 @@ dependencies = [
 
 [[package]]
 name = "virage-gui"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "eframe",
  "rfd",
@@ -2729,7 +2729,7 @@ dependencies = [
 
 [[package]]
 name = "virage-model"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "base64",
  "serde_json",
@@ -2739,7 +2739,7 @@ dependencies = [
 
 [[package]]
 name = "virage-sys"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "virage-model",
  "windows-sys 0.59.0",
