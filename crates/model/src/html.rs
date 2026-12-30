@@ -75,6 +75,8 @@ pub struct ReportRun {
     pub verified: Option<bool>,
     /// Optional external collector summaries aligned from `<dir>/metrics/*.jsonl`.
     pub collectors: Vec<CollectorMetricSummary>,
+    /// Local input only. Never serialize host paths into a shareable report.
+    pub snapshot_dir: Option<std::path::PathBuf>,
 }
 
 impl ReportRun {
@@ -138,6 +140,7 @@ pub fn report_run_in_dir(group: &str, f: &RunFiles<'_>, dir: Option<&Path>) -> R
         doc,
         frames,
         verified: Some(check.passed()),
+        snapshot_dir: dir.map(Path::to_owned),
         collectors: Vec::new(),
     })
 }
@@ -160,6 +163,66 @@ fn script_safe_json(v: &Value) -> String {
         .replace('&', "\\u0026")
         .replace('\u{2028}', "\\u2028")
         .replace('\u{2029}', "\\u2029")
+}
+
+/// `text` as VIrage-App writes it in a series folder's name.
+fn folder_slug(text: &str) -> String {
+    let s: String =
+        text.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '-' | '_') { c } else { '_' }).collect();
+    s.trim_matches('_').chars().take(32).collect()
+}
+
+/// The profile name in a series folder made by VIrage-App,
+/// `<YYYY-MM-DDThh-mm-ssZ>_<profile>_<route>[-<n>]`; `None` for any other name.
+fn profile_of_folder(folder: &str, route: &str) -> Option<String> {
+    let (stamp, rest) = folder.split_once('_')?;
+    let stamped = stamp.len() == 20
+        && stamp.bytes().zip(b"0000-00-00T00-00-00Z").all(|(c, p)| match p {
+            b'0' => c.is_ascii_digit(),
+            _ => c == *p,
+        });
+    if !stamped {
+        return None;
+    }
+    let route = folder_slug(route);
+    let unnumbered = rest
+        .rsplit_once('-')
+        .filter(|(_, n)| (1..=3).contains(&n.len()) && n.bytes().all(|c| c.is_ascii_digit()))
+        .map(|(name, _)| name);
+    [Some(rest), unnumbered]
+        .into_iter()
+        .flatten()
+        .find_map(|r| r.strip_suffix(route.as_str())?.strip_suffix('_'))
+        .filter(|name| !name.is_empty() && !route.is_empty())
+        .map(str::to_owned)
+}
+
+/// The port (build) a run was made with, `Null` when nothing names it: the
+/// name the user gave it (the profile in the series folder's name, else the
+/// run's label) and what the run recorded itself (the port's manifest or its
+/// executable, with version and commit), in parentheses when it adds something.
+fn port_text(d: &Value, folder: &str) -> Value {
+    let text = |ptr: &str| d.pointer(ptr).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
+    let plain = |s: &str| s.chars().filter(char::is_ascii_alphanumeric).collect::<String>().to_ascii_lowercase();
+    let label = text("/run/label");
+    let named = match profile_of_folder(folder, text("/route/name").unwrap_or("")) {
+        // The label has the same name with its dots: `LMB-0.9`, not `LMB_0_9`.
+        Some(p) => Some(label.filter(|l| plain(l).starts_with(&plain(&p))).map_or(p, str::to_owned)),
+        None => label.map(str::to_owned),
+    };
+    let recorded = text("/port_settings/port").map(|port| {
+        let parts = [Some(port.to_owned()), text("/port_settings/version").map(str::to_owned), text("/port_settings/commit").map(|c| c.chars().take(12).collect())];
+        parts.into_iter().flatten().collect::<Vec<String>>()
+    });
+    match (named, recorded) {
+        (Some(n), Some(r)) => {
+            let new: Vec<&str> = r.iter().filter(|x| !plain(&n).contains(&plain(x))).map(String::as_str).collect();
+            json!(if new.is_empty() { n } else { format!("{n} ({})", new.join(" ")) })
+        }
+        (Some(n), None) => json!(n),
+        (None, Some(r)) => json!(r.join(" ")),
+        (None, None) => Value::Null,
+    }
 }
 
 fn run_json(r: &ReportRun, group: usize) -> Value {
@@ -191,6 +254,7 @@ fn run_json(r: &ReportRun, group: usize) -> Value {
         "verified": r.verified,
         "route": s("/route/name"),
         "route_sha": s("/route/sha256"),
+        "port": port_text(d, &r.group),
         "m": metrics,
         "cold": d.get("suspected_cold_cache") == Some(&Value::Bool(true)),
         "fg": d
@@ -212,7 +276,7 @@ fn run_json(r: &ReportRun, group: usize) -> Value {
             .get("snapshots")
             .filter(|x| !x.is_null())
             .and_then(crate::report::SnapshotsRecord::from_json)
-            .map_or(Value::Null, |sn| json!({ "status": sn.status, "count": sn.items.len() })),
+            .map_or(Value::Null, |sn| sn.to_json()),
         "passes": project_passes(d),
         "collectors": r.collectors.iter().map(CollectorMetricSummary::to_json).collect::<Vec<_>>(),
         "seal": d.pointer("/settings/seal").and_then(Value::as_str).unwrap_or("not recorded"),
@@ -228,6 +292,7 @@ fn run_json(r: &ReportRun, group: usize) -> Value {
             .and_then(Value::as_str)
             .map_or_else(|| format!("settings not read ({})", s("/settings/status")), str::to_owned),
         "res": resolution_text(d),
+        "game_output": d.pointer("/settings/end/applied/output"),
         "spikes": d.get("top_spikes").cloned().unwrap_or_else(|| json!([])),
         "t": t,
         "dt": dt,
@@ -637,7 +702,40 @@ pub fn render_checked(runs: &[ReportRun], sides: &[SideCheck], generated_utc: &s
         "runs": runs_json,
         "definitions": definitions,
     });
-    Ok(TEMPLATE.replacen(DATA_MARKER, &script_safe_json(&data), 1))
+    Ok(render_with_pictures(runs, &data))
+}
+
+/// Keep large base64 strings out of the report's JSON serialization and
+/// parsing. Only verified runs with local files can supply image bytes.
+/// Budget for two 4K poses on each side of an A/B comparison.
+fn render_with_pictures(runs: &[ReportRun], data: &Value) -> String {
+    use base64::Engine;
+    let (before, after) = TEMPLATE.split_once("<!--PROOF_PNGS-->").expect("snapshot slot");
+    let mut html = before.to_owned();
+    let mut budget = 100_000_000usize;
+    for (row, run) in runs.iter().enumerate() {
+        let Some(dir) = run.snapshot_dir.as_deref().filter(|_| run.verified == Some(true)) else {
+            continue;
+        };
+        let Some(record) = crate::report::SnapshotsRecord::from_json(&run.doc["snapshots"]) else {
+            continue;
+        };
+        for (slot, item) in record.items.iter().take(2).enumerate() {
+            if budget == 0 {
+                break;
+            }
+            if let Ok(bytes) = crate::verify::snapshot_png(dir, item)
+                && bytes.len() <= budget
+            {
+                budget -= bytes.len();
+                html.push_str(&format!(r#"<span id="proof-{row}-{slot}">"#));
+                base64::engine::general_purpose::STANDARD.encode_string(bytes, &mut html);
+                html.push_str("</span>");
+            }
+        }
+    }
+    html.push_str(&after.replacen(DATA_MARKER, &script_safe_json(data), 1));
+    html
 }
 
 #[cfg(test)]
@@ -659,6 +757,7 @@ mod tests {
             doc: rep.to_json(&Config::default()),
             frames,
             verified: Some(true),
+            snapshot_dir: None,
             collectors: Vec::new(),
         }
     }
@@ -731,6 +830,7 @@ mod tests {
                 doc: rep.to_json(&c),
                 frames: Vec::new(),
                 verified: None,
+                snapshot_dir: None,
                 collectors: Vec::new(),
             }
         };
@@ -764,6 +864,7 @@ mod tests {
                 doc: rep.to_json(&c),
                 frames: Vec::new(),
                 verified: None,
+                snapshot_dir: None,
                 collectors: Vec::new(),
             }
         };
@@ -808,6 +909,7 @@ mod tests {
                 doc: rep.to_json(&Config::default()),
                 frames: Vec::new(),
                 verified: None,
+                snapshot_dir: None,
                 collectors: Vec::new(),
             }
         };
@@ -964,6 +1066,40 @@ mod tests {
     }
 
     #[test]
+    fn every_run_names_its_port() {
+        let doc = |label: &str, port: Value| json!({ "run": { "label": label }, "route": { "name": "city_60s" }, "port_settings": port });
+        let of = |folder: &str, label: &str, port: Value| port_text(&doc(label, port), folder);
+        let larp = json!({ "source": "environment", "port": "larp", "version": null, "commit": null });
+        // Runs of 1.0.0 have no label from VIrage-App: the folder names the profile.
+        assert_eq!(of("2026-12-27T10-22-57Z_Suspect_city_60s", "", Value::Null), json!("Suspect"));
+        assert_eq!(of("2026-12-27T10-22-57Z_Suspect_city_60s-2", "", Value::Null), json!("Suspect"));
+        assert_eq!(of("2026-12-26T17-03-06Z_LMP_0_9_city_60s", "", larp.clone()), json!("LMP_0_9 (larp)"));
+        // With the label the name keeps its dots.
+        assert_eq!(of("2026-12-26T17-03-06Z_LMP_0_9_city_60s", "LMP-0.9-dx12", Value::Null), json!("LMP-0.9-dx12"));
+        assert_eq!(of("2026-12-26T17-03-06Z_LMP_0_9_city_60s", "test-3", Value::Null), json!("LMP_0_9"));
+        // Any other folder name says nothing about the port.
+        for folder in ["my best run", "20261225-092436Z_city_60s", "2026-12-27T10-22-57Z_city_60s", "2026-12-27T10-22-57Z_Suspect_other", ""] {
+            assert_eq!(of(folder, "", Value::Null), Value::Null, "{folder}");
+            assert_eq!(of(folder, "kelvaroq-0.3.1", Value::Null), json!("kelvaroq-0.3.1"), "{folder}");
+        }
+        // The port's own manifest adds its version and commit, once.
+        let full = json!({ "source": "manifest", "port": "Vodka", "version": "0.9.0", "commit": "0123456789abcdef" });
+        assert_eq!(of("x", "", full.clone()), json!("Vodka 0.9.0 0123456789ab"));
+        assert_eq!(of("x", "vodka-0.9.0", full.clone()), json!("vodka-0.9.0 (0123456789ab)"));
+        assert_eq!(of("x", "my-build", full), json!("my-build (Vodka 0.9.0 0123456789ab)"));
+
+        // The page, its title and the graphic's table show it.
+        let mut r = run("2026-12-27T10-22-57Z_Suspect_city_60s", 1, 60.0, false, false);
+        r.doc["run"]["label"] = json!("");
+        r.doc["route"]["name"] = json!("city_60s");
+        let d = data_of(&render(&[r], "2026-12-27T12:00:00Z").unwrap());
+        assert_eq!(d["runs"][0]["port"], json!("Suspect"));
+        for part in ["{ label: 'Port / build', cell:", "fit('rage \u{b7} ' + ports,", "text: 'Port: ' + ports"] {
+            assert!(TEMPLATE.contains(part), "{part}");
+        }
+    }
+
+    #[test]
     fn the_comparison_graphic_and_the_footer_carry_the_verification_line() {
         // The preview and the SVG file come from the same commands as the
         // PNG file; the footer of the page shows the same line.
@@ -1070,6 +1206,13 @@ mod tests {
     }
 
     #[test]
+    fn upscaler_chip_does_not_claim_an_active_upscaler() {
+        // Only loaded files are known: a player on DLSS saw "Upscaler DLLs: XeSS".
+        assert!(TEMPLATE.contains("'Upscaler files loaded: ' + ups.join(' / ') + ' (may not be in use)'"));
+        assert!(!TEMPLATE.contains("'Upscaler DLLs: '"));
+    }
+
+    #[test]
     fn template_has_one_data_slot_and_no_html_sinks() {
         assert_eq!(TEMPLATE.matches(DATA_MARKER).count(), 1);
         for sink in ["innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function"] {
@@ -1173,6 +1316,7 @@ mod tests {
                 doc: rep.to_json(&Config::default()),
                 frames: Vec::new(),
                 verified: Some(true),
+                snapshot_dir: None,
                 collectors: Vec::new(),
             }
         };

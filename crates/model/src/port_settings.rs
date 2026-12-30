@@ -22,7 +22,6 @@ pub const PORTS: &[(&str, &str, &[&str])] = &[
     ("vodka", "vodka", &["VODKA_", "LARP_"]),
     ("larp", "larp", &["LARP_"]),
     ("minixs", "minixs", &["LARP_"]),
-    ("xel", "xel", &["XEL_"]),
 ];
 /// The manifest's schema version this build reads.
 pub const MANIFEST_SCHEMA_VERSION: u64 = 1;

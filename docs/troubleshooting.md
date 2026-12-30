@@ -4,6 +4,24 @@ Each section starts from what you see: the reason printed by `record.py`
 (also in `run.json` → `reason`) or what the game shows on screen. The exit
 codes and `failure.code` values are listed in [Failure codes](failures.md).
 
+## Logs to send with a bug report
+
+- **VIrage-App**: `VIrage-App.log` next to `VIrage-App.exe`, and a copy in
+  each series folder. When a port exits with an error, the App's log shows the
+  command it ran, the exit code and the port's last error lines (all of them in
+  `port-stderr-<step>.log` in the series folder).
+- **The VIrage DLL**: `mods\VIrage\VIrage.log` in the port's mods folder.
+- **`virage.exe`**: the run folder (`runs\<id>`), with `run.json`.
+
+## "VIrage-App: the port exited with code 2"
+
+The port printed its usage and stopped: it didn't get the command line it
+expects. Ports started directly (`larp.exe`, `vodka.exe`,
+`vodka-continued.exe` and other `vodka-*` builds, `victory.exe`, the
+Coroq and Kelvaroq engines, and `tequila.exe`) need the game: set the game folder in the App, and
+the App starts them as `run <game exe> --execute`. With a port launcher
+(`larp-launcher.exe`, `vodka-launcher.exe`), the App starts it as is.
+
 ## "Victory could not write a game save"
 
 **What you see.** The run stops with
@@ -21,6 +39,35 @@ save to a `v<N>.new` folder and rename it, and Windows refuses the rename while
 another program (an editor open on the repository, an indexer, a sync client)
 has one of its files open. With an older VIrage, pass `--runs` a folder outside
 the repository and outside synced folders.
+
+## A benchmark starts every time I launch the game
+
+**What you see.** You start the game normally, and a flight begins about 10 s
+after the world is live.
+
+**Why.** The headless `VIrage.asi` of 1.0.0 starts a run whenever a port loads
+it. Installed by VIrage-App, it even flies in your own save, with the story and
+the autosave still running.
+
+**Fix.** Install 1.0.1 or later with VIrage-App: the mod then only runs when the
+app, `virage.exe` or a launcher asks for it. With 1.0.0, click **Uninstall Mod**
+in the app after your benchmark, or delete `VIrage.asi` from the port's `mods`
+folder.
+
+## The benchmark does not start, and `VIrage.log` says `standby`
+
+The headless DLL was loaded, but nothing asked it for a run. Start the benchmark
+from VIrage-App or `virage.exe`, or set `VIRAGE_AUTO=1` and `VIRAGE_EXIT=1` in
+the game's environment (see [Launcher contract](launcher.md#start-a-run)).
+
+## LMB hangs when it is started without its launcher
+
+Seen on LMB 0.8.1: `larp.exe` waits until NVIDIA's shader heap size is set, which
+LMB's own launcher does. Set it once, then start the benchmark again:
+
+```powershell
+larp.exe nv-profile --mb 2048 --heap-only
+```
 
 ## The game stays on its title screen
 

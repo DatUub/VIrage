@@ -13,24 +13,24 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use eframe::egui::{
+    self, Color32, CornerRadius, CursorIcon, Frame, Margin, Pos2, Rect, RichText, Sense, Stroke,
+    Ui, Vec2,
+};
 use virage_model::config::{OverlayMode, local_absolute_dir};
 use virage_model::report::utc_iso8601;
 use virage_model::route::{FlightRoute, SHIPPED_ROUTES};
 use virage_model::settings::{self, Preset};
 use virage_sys::background::HostSampler;
-use eframe::egui::{
-    self, Color32, CornerRadius, CursorIcon, Frame, Margin, Pos2, Rect, RichText, Sense, Stroke,
-    Ui, Vec2,
-};
 
 use crate::app_state::{GuiConfig, PortProfile, RunMode, RunSettings};
 use crate::gui_theme::{
     Icon, Palette, Tone, apply_theme, build_app_icon, callout_frame, card_frame, console_frame,
     danger_button, empty_state, eyebrow_label, field_label, font_bold, font_mono, font_regular,
     font_semibold, hairline, help_tip, icon_button, install_system_fonts, kpi_tile, link_pill,
-    meter_bar, mini_icon_button, mode_toggle, nav_pill, paint_brand_emblem, paint_icon,
-    pill_badge, primary_button, progress_bar, secondary_button, section_header, status_dot,
-    step_badge, well_frame,
+    meter_bar, mini_icon_button, mode_toggle, nav_pill, paint_brand_emblem, paint_icon, pill_badge,
+    primary_button, progress_bar, secondary_button, section_header, status_dot, step_badge,
+    well_frame,
 };
 use crate::installer::{
     check_target_safe, find_source_asi, install_mod, list_ini_backups, restore_latest_ini_backup,
@@ -645,8 +645,7 @@ impl CompanionApp {
         };
         match verified_local_path(&out) {
             Ok(safe_out) => {
-                let slot: PendingResult<Result<ReportOutcome, String>> =
-                    Arc::new(Mutex::new(None));
+                let slot: PendingResult<Result<ReportOutcome, String>> = Arc::new(Mutex::new(None));
                 let slot_bg = Arc::clone(&slot);
                 thread::spawn(move || {
                     let res = generate_report_for_folders(&dirs, &safe_out);
@@ -911,7 +910,10 @@ impl CompanionApp {
                 job.note = "Cancelled by user".to_owned();
             } else if finished_ok {
                 job.status = QueueStatus::Done;
-                job.note = "Completed OK".to_owned();
+                job.note = snap
+                    .as_ref()
+                    .and_then(|s| s.screenshot_warning.clone())
+                    .unwrap_or_else(|| "Completed OK".to_owned());
             } else {
                 job.status = QueueStatus::Failed;
                 job.note = "Finished with errors".to_owned();
@@ -1175,7 +1177,7 @@ impl CompanionApp {
                 (
                     pr.mods_dir.clone(),
                     pr.game_dir.clone(),
-                    !pr.port_exe.trim().is_empty(),
+                    crate::orchestrator::is_port_exe(&pr.port_exe),
                 )
             })
             .unwrap_or_default();
@@ -1288,6 +1290,7 @@ impl CompanionApp {
                                 .add_sized(
                                     [half, 30.0],
                                     egui::TextEdit::singleline(&mut prof.port_exe)
+                                        .vertical_align(egui::Align::Center)
                                         .hint_text(r"D:\Ports\Victory\Victory.exe")
                                         .font(font_mono(12.2)),
                                 )
@@ -1306,6 +1309,7 @@ impl CompanionApp {
                                 .add_sized(
                                     [half, 30.0],
                                     egui::TextEdit::singleline(&mut prof.mods_dir)
+                                        .vertical_align(egui::Align::Center)
                                         .hint_text(r"D:\Ports\Victory\mods")
                                         .font(font_mono(12.2)),
                                 )
@@ -1322,6 +1326,7 @@ impl CompanionApp {
                     .add_sized(
                         [avail_w, 30.0],
                         egui::TextEdit::singleline(&mut prof.port_exe)
+                            .vertical_align(egui::Align::Center)
                             .hint_text(r"D:\Ports\Victory\Victory.exe")
                             .font(font_mono(12.2)),
                     )
@@ -1335,6 +1340,7 @@ impl CompanionApp {
                     .add_sized(
                         [avail_w, 30.0],
                         egui::TextEdit::singleline(&mut prof.mods_dir)
+                            .vertical_align(egui::Align::Center)
                             .hint_text(r"D:\Ports\Victory\mods")
                             .font(font_mono(12.2)),
                     )
@@ -1347,7 +1353,13 @@ impl CompanionApp {
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
-                field_label(ui, p, "Read-Only Game Folder (Optional Guard)");
+                let game_needed =
+                    crate::orchestrator::is_title_runner(Path::new(prof.port_exe.trim()));
+                field_label(
+                    ui,
+                    p,
+                    if game_needed { "Game Folder (Required for This Port)" } else { "Read-Only Game Folder (Optional Guard)" },
+                );
                 help_tip(
                     ui,
                     p,
@@ -1359,7 +1371,8 @@ impl CompanionApp {
                 .add_sized(
                     [avail_w, 28.0],
                     egui::TextEdit::singleline(&mut prof.game_dir)
-                        .hint_text(r"Optional: protected game install directory (never written to)")
+                        .vertical_align(egui::Align::Center)
+                        .hint_text(game_folder_hint(&prof.port_exe))
                         .font(font_mono(12.0)),
                 )
                 .changed()
@@ -1526,7 +1539,9 @@ impl CompanionApp {
 
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 3.0;
-                    field_label(ui, p, "Route");
+                    ui.spacing_mut().interact_size.y = RUN_ROW_CONTROL_H;
+                    label_row(ui, |ui| field_label(ui, p, "Route"));
+                    if self.config.settings.preset.is_portwatch() { ui.disable(); }
                     egui::ComboBox::from_id_salt("simple_route_select")
                         .selected_text(&self.config.settings.route)
                         .width(240.0)
@@ -1552,29 +1567,27 @@ impl CompanionApp {
 
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 3.0;
-                    ui.horizontal(|ui| {
+                    ui.spacing_mut().interact_size.y = RUN_ROW_CONTROL_H;
+                    label_row(ui, |ui| {
                         ui.spacing_mut().item_spacing.x = 5.0;
                         field_label(ui, p, "Settings Preset");
                         help_tip(
                             ui,
                             p,
                             "Settings Seal Preset",
-                            "VIrage never modifies your in-game graphics settings. Selecting a preset only tells the verifier which reference settings to check for the comparability seal.",
+                            "VIrage never modifies your in-game graphics settings. PortWatch also selects the reference track, prewarm and run count.",
                         );
                     });
                     egui::ComboBox::from_id_salt("simple_preset_select")
-                        .selected_text(self.config.settings.preset.key())
+                        .selected_text(self.config.settings.preset.display_name())
                         .width(165.0)
                         .show_ui(ui, |ui| {
                             for pr in Preset::ALL {
                                 if ui
-                                    .selectable_value(
-                                        &mut self.config.settings.preset,
-                                        pr,
-                                        pr.key(),
-                                    )
-                                    .changed()
+                                    .selectable_label(self.config.settings.preset == pr, pr.display_name())
+                                    .clicked()
                                 {
+                                    self.config.settings.select_preset(pr);
                                     settings_changed = true;
                                 }
                             }
@@ -1583,11 +1596,16 @@ impl CompanionApp {
 
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 3.0;
-                    field_label(ui, p, "Measured Runs");
-                    ui.horizontal(|ui| {
+                    label_row(ui, |ui| field_label(ui, p, "Measured Runs"));
+                    ui.allocate_ui_with_layout(
+                        Vec2::new(0.0, RUN_ROW_CONTROL_H),
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |ui| {
                         ui.spacing_mut().item_spacing.x = 8.0;
+                        if self.config.settings.preset.is_portwatch() { ui.disable(); }
                         settings_changed |= ui
-                            .add(
+                            .add_sized(
+                                [48.0, RUN_ROW_CONTROL_H],
                                 egui::DragValue::new(&mut self.config.settings.measured_runs)
                                     .range(1..=100),
                             )
@@ -1601,10 +1619,12 @@ impl CompanionApp {
                             "Why Prewarm First?",
                             "Flies the route once before timing starts so shaders and streaming caches warm up. Prewarm is stored separately and never enters your measured FPS averages.",
                         );
-                    });
+                        },
+                    );
                 });
             });
 
+            portwatch_checklist(ui, self.config.settings.preset, p);
             if let Some(meta) = self
                 .route_meta
                 .iter()
@@ -1647,6 +1667,9 @@ impl CompanionApp {
                 });
             }
 
+            if self.config.settings.proof_screenshots {
+                screenshot_notice(ui, p, SCREENSHOT_REMINDER);
+            }
             ui.add_space(12.0);
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
@@ -1717,6 +1740,9 @@ impl CompanionApp {
                     0.0
                 };
                 progress_bar(ui, p, frac, bar_col);
+                if let Some(message) = &snap.screenshot_warning {
+                    screenshot_notice(ui, p, message);
+                }
             }
         });
 
@@ -1818,7 +1844,7 @@ impl CompanionApp {
                                 None,
                             ),
                             _ => {
-                                let ups_sub = format!("Upscaler DLLs: {}", row.upscalers);
+                                let ups_sub = format!("Upscaler files loaded: {}", row.upscalers);
                                 kpi_tile(
                                     ui,
                                     p,
@@ -2044,16 +2070,14 @@ impl CompanionApp {
 
             let viewport_h = (ui.ctx().content_rect().height() - 120.0).max(320.0);
             let list_h = (viewport_h * 0.40).clamp(180.0, 360.0);
-            egui::ScrollArea::vertical()
-                .id_salt("profiles_list")
-                .max_height(list_h)
+            list_scroll("profiles_list", list_h)
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 6.0;
                     for idx in 0..self.config.profiles.len() {
                         let selected = idx == self.config.selected_profile;
                         let prof = &self.config.profiles[idx];
-                        let ready =
-                            !prof.port_exe.trim().is_empty() && !prof.mods_dir.trim().is_empty();
+                        let ready = crate::orchestrator::is_port_exe(&prof.port_exe)
+                            && !prof.mods_dir.trim().is_empty();
                         let exe_hint = Path::new(prof.port_exe.trim())
                             .file_name()
                             .and_then(|s| s.to_str())
@@ -2176,6 +2200,7 @@ impl CompanionApp {
             if ui
                 .add(
                     egui::TextEdit::singleline(&mut self.source_asi_path)
+                        .vertical_align(egui::Align::Center)
                         .hint_text(r"Path to packaged VIrage.asi")
                         .desired_width(f32::INFINITY),
                 )
@@ -2214,6 +2239,7 @@ impl CompanionApp {
                          -> bool {
                             field_label(ui, p, label);
                             let mut te = egui::TextEdit::singleline(val)
+                                .vertical_align(egui::Align::Center)
                                 .hint_text(hint)
                                 .desired_width(f32::INFINITY);
                             if mono {
@@ -2241,7 +2267,13 @@ impl CompanionApp {
                         );
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 6.0;
-                            field_label(ui, p, "Read-Only Game Folder (Safety Guard)");
+                            let game_needed =
+                                crate::orchestrator::is_title_runner(Path::new(prof.port_exe.trim()));
+                            field_label(
+                                ui,
+                                p,
+                                if game_needed { "Game Folder (Required for This Port)" } else { "Read-Only Game Folder (Safety Guard)" },
+                            );
                             help_tip(
                                 ui,
                                 p,
@@ -2253,7 +2285,8 @@ impl CompanionApp {
                             .add_sized(
                                 [field_w, 30.0],
                                 egui::TextEdit::singleline(&mut prof.game_dir)
-                                    .hint_text(r"Optional: protected game install directory (never written to)")
+                                    .vertical_align(egui::Align::Center)
+                                    .hint_text(game_folder_hint(&prof.port_exe))
                                     .font(font_mono(12.5)),
                             )
                             .changed()
@@ -2276,6 +2309,7 @@ impl CompanionApp {
                                             .add_sized(
                                                 [half, 30.0],
                                                 egui::TextEdit::singleline(&mut prof.extra_args)
+                                                    .vertical_align(egui::Align::Center)
                                                     .hint_text("Optional flags (quotes supported)")
                                                     .font(font_mono(12.5)),
                                             )
@@ -2294,6 +2328,7 @@ impl CompanionApp {
                                             .add_sized(
                                                 [half, 30.0],
                                                 egui::TextEdit::singleline(&mut prof.label)
+                                                    .vertical_align(egui::Align::Center)
                                                     .hint_text("e.g. victory-dx12")
                                                     .font(font_mono(12.5)),
                                             )
@@ -2449,9 +2484,7 @@ impl CompanionApp {
                         eyebrow_label(ui, p, "Deployment Activity Log");
                         ui.add_space(3.0);
                         console_frame(p).show(ui, |ui| {
-                            egui::ScrollArea::vertical()
-                                .id_salt("install_log")
-                                .max_height(140.0)
+                            list_scroll("install_log", 140.0)
                                 .stick_to_bottom(true)
                                 .show(ui, |ui| {
                                     ui.set_min_width(ui.available_width());
@@ -2538,6 +2571,7 @@ impl CompanionApp {
                             field_label(ui, p, "Benchmark Route");
                             ui.vertical(|ui| {
                                 ui.spacing_mut().item_spacing.y = 5.0;
+                                if self.config.settings.preset.is_portwatch() { ui.disable(); }
                                 egui::ComboBox::from_id_salt("route_select")
                                     .selected_text(&self.config.settings.route)
                                     .width(combo_w)
@@ -2611,22 +2645,19 @@ impl CompanionApp {
                                     ui,
                                     p,
                                     "Settings Seal Preset",
-                                    "VIrage never changes your in-game graphics settings. Selecting a preset only tells the verifier which reference settings to check against when stamping the comparability seal.",
+                                    "VIrage never changes your in-game graphics settings. PortWatch also selects the reference track, prewarm and run count.",
                                 );
                             });
                             egui::ComboBox::from_id_salt("preset_select")
-                                .selected_text(self.config.settings.preset.key())
+                                .selected_text(self.config.settings.preset.display_name())
                                 .width(combo_w.min(240.0))
                                 .show_ui(ui, |ui| {
                                     for pr in Preset::ALL {
                                         if ui
-                                            .selectable_value(
-                                                &mut self.config.settings.preset,
-                                                pr,
-                                                pr.key(),
-                                            )
-                                            .changed()
+                                            .selectable_label(self.config.settings.preset == pr, pr.display_name())
+                                            .clicked()
                                         {
+                                            self.config.settings.select_preset(pr);
                                             changed = true;
                                         }
                                     }
@@ -2635,6 +2666,7 @@ impl CompanionApp {
 
                             field_label(ui, p, "Measured Runs");
                             ui.horizontal_wrapped(|ui| {
+                                if self.config.settings.preset.is_portwatch() { ui.disable(); }
                                 changed |= ui
                                     .add(
                                         egui::DragValue::new(&mut self.config.settings.measured_runs)
@@ -2702,15 +2734,14 @@ impl CompanionApp {
                                     ui,
                                     p,
                                     "Post-Run Verification Snapshots",
-                                    "After timing finishes (never during measurement), captures fixed-angle proof screenshots via Windows DWM so anyone inspecting report.html can confirm both runs rendered the exact same scene.",
+                                    "After timing finishes (never during measurement), captures fixed-angle proof screenshots at client resolution for the offline report. Keep the port's own stats overlay on and the game in front.",
                                 );
                             });
-                            changed |= ui
-                                .checkbox(
-                                    &mut self.config.settings.proof_screenshots,
-                                    "Post-run verification snapshots (non-invasive, no DXGI hook)",
-                                )
-                                .changed();
+                            let optional = !self.config.settings.preset.is_portwatch();
+                            changed |= ui.add_enabled(optional, egui::Checkbox::new(
+                                &mut self.config.settings.proof_screenshots,
+                                "Full-size PNGs after measurement (foreground game only)",
+                            )).changed();
                             ui.end_row();
 
                             ui.horizontal(|ui| {
@@ -2751,6 +2782,7 @@ impl CompanionApp {
                                 .add_sized(
                                     [combo_w, 28.0],
                                     egui::TextEdit::singleline(&mut self.config.settings.label)
+                                        .vertical_align(egui::Align::Center)
                                         .hint_text("Optional tag (e.g. driver-572.16)")
                                         .font(font_mono(12.5)),
                                 )
@@ -2759,11 +2791,12 @@ impl CompanionApp {
                         });
 
                     ui.add_space(10.0);
+                    portwatch_checklist(ui, self.config.settings.preset, p);
                     callout_frame(p, Tone::Neutral).show(ui, |ui| {
                         ui.set_min_width(ui.available_width());
                         ui.label(
                             RichText::new(
-                                "Read-only settings seal: VIrage never mutates in-game graphics settings; presets only verify comparability.",
+                                "Read-only settings seal: VIrage never mutates in-game graphics settings; the seal checks comparability.",
                             )
                             .font(font_regular(11.8))
                             .color(p.text_secondary),
@@ -2775,6 +2808,7 @@ impl CompanionApp {
 
         // LEFT CARD 2: Process Orchestration Mode (Selectable Option Cards)
         card_frame(p).show(ui, |ui| {
+                    if self.config.settings.preset.is_portwatch() { ui.disable(); }
                     section_header(
                         ui,
                         p,
@@ -3144,9 +3178,7 @@ impl CompanionApp {
                 Ok(steps) => {
                     well_frame(p).show(ui, |ui| {
                         ui.set_min_width(ui.available_width());
-                        egui::ScrollArea::vertical()
-                            .id_salt("launch_plan_scroll")
-                            .max_height(180.0)
+                        list_scroll("launch_plan_scroll", 180.0)
                             .show(ui, |ui| {
                                 ui.spacing_mut().item_spacing.y = 6.0;
                                 for (i, label) in steps.iter().enumerate() {
@@ -3181,6 +3213,9 @@ impl CompanionApp {
                 }
             }
 
+            if self.config.settings.proof_screenshots {
+                screenshot_notice(ui, p, SCREENSHOT_REMINDER);
+            }
             ui.add_space(10.0);
 
             ui.horizontal_wrapped(|ui| {
@@ -3278,6 +3313,11 @@ impl CompanionApp {
                         },
                     );
 
+                    if self.queue.iter().any(|job| {
+                        job.status == QueueStatus::Pending && job.settings.proof_screenshots
+                    }) {
+                        screenshot_notice(ui, p, SCREENSHOT_REMINDER);
+                    }
                     if self.queue_waiting_idle {
                         callout_frame(p, Tone::Accent).show(ui, |ui| {
                             ui.set_min_width(ui.available_width());
@@ -3314,9 +3354,7 @@ impl CompanionApp {
                         let mut remove_idx: Option<usize> = None;
                         let q_len = self.queue.len();
 
-                        egui::ScrollArea::vertical()
-                            .id_salt("bench_queue_scroll")
-                            .max_height(190.0)
+                        list_scroll("bench_queue_scroll", 190.0)
                             .show(ui, |ui| {
                                 ui.spacing_mut().item_spacing.y = 6.0;
                                 for (idx, job) in self.queue.iter().enumerate() {
@@ -3393,7 +3431,11 @@ impl CompanionApp {
                                                             )
                                                             .truncate(),
                                                         )
-                                                        .on_hover_text(&full_tip);
+                                                        .on_hover_text(if job.note.is_empty() {
+                                                            full_tip.clone()
+                                                        } else {
+                                                            format!("{full_tip}\n{}", job.note)
+                                                        });
                                                     },
                                                 );
 
@@ -3494,12 +3536,13 @@ impl CompanionApp {
                     0.0
                 };
                 progress_bar(ui, p, frac, bar_col);
+                if let Some(message) = &snap.screenshot_warning {
+                    screenshot_notice(ui, p, message);
+                }
                 ui.add_space(8.0);
 
                 console_frame(p).show(ui, |ui| {
-                    egui::ScrollArea::vertical()
-                        .id_salt("run_exec_log")
-                        .max_height(170.0)
+                    list_scroll("run_exec_log", 170.0)
                         .stick_to_bottom(true)
                         .show(ui, |ui| {
                             ui.set_min_width(ui.available_width());
@@ -3542,6 +3585,7 @@ impl CompanionApp {
                     .add_sized(
                         [input_w, 28.0],
                         egui::TextEdit::singleline(&mut self.config.results_root)
+                            .vertical_align(egui::Align::Center)
                             .hint_text(hint)
                             .font(font_mono(12.0)),
                     )
@@ -3581,6 +3625,7 @@ impl CompanionApp {
                 ui.add_sized(
                     [input_w, 28.0],
                     egui::TextEdit::singleline(&mut self.external_folder_input)
+                        .vertical_align(egui::Align::Center)
                         .hint_text(r"Paste any series folder path to compare A/B")
                         .font(font_mono(12.0)),
                 );
@@ -5046,6 +5091,19 @@ fn two_col_responsive<S>(
     }
 }
 
+/// A vertical list that shows up to `height` points before it scrolls.
+///
+/// `two_col_responsive` starts its columns with a height of 0. A `ScrollArea`
+/// with no height left falls back to egui's minimum of 64 points, however tall
+/// the window is, so the minimum is set to `height` too. A shorter list still
+/// shrinks to its content.
+fn list_scroll(salt: &str, height: f32) -> egui::ScrollArea {
+    egui::ScrollArea::vertical()
+        .id_salt(salt)
+        .max_height(height)
+        .min_scrolled_height(height)
+}
+
 /// Computes the Excel/CSV comparison matrix from discovered series rows (cached
 /// in `CompanionApp` and recomputed only when results or selection change).
 fn build_csv_matrix(results: &[SeriesRow]) -> Option<CachedCsvMatrix> {
@@ -5454,6 +5512,60 @@ pub fn run_gui() -> Result<(), String> {
     .map_err(|e| format!("GUI error: {e}"))
 }
 
+const SCREENSHOT_REMINDER: &str =
+    "Keep the game in front until the series ends. Switching windows during capture can skip screenshots.";
+
+fn screenshot_notice(ui: &mut Ui, p: &Palette, message: &str) {
+    ui.add_space(6.0);
+    callout_frame(p, Tone::Warning).show(ui, |ui| {
+        ui.add(egui::Label::new(RichText::new(message).color(p.amber)).wrap());
+    });
+}
+
+fn portwatch_checklist(ui: &mut Ui, preset: Preset, p: &Palette) {
+    let setup = match preset {
+        Preset::PortWatchSeriesX => "Series X · 2560×1440 render → 3840×2160 output",
+        Preset::PortWatchSeriesS => "Series S · 1280×720 render → 1920×1080 output",
+        _ => return,
+    };
+    ui.add_space(6.0);
+    callout_frame(p, Tone::Accent).show(ui, |ui| {
+        ui.label(RichText::new(format!("Set in your port before starting: {setup}")).strong());
+        if let Some(level) = preset.rt_shadow_quality() {
+            ui.label(format!("Set both directional and local RT shadows to {level}."));
+        }
+        ui.label("Any upscaler · motion blur off · frame generation off. VIrage checks the actual resolutions.");
+        ui.label("Turn on the port's FPS overlay. PNGs use the actual game window size.");
+        ui.label("Reference track · 7 passes · 1 prewarm + 1 measured run each. About 25 min, depending on the system. Update the mod and tracks first.");
+    });
+}
+
+/// Height of the Run Benchmark row's controls (dropdowns, number box), so
+/// they line up (#165).
+const RUN_ROW_CONTROL_H: f32 = 30.0;
+
+/// A label line of fixed height, content centred vertically, so a "?" badge
+/// next to a label doesn't push it below the labels beside it (#165).
+fn label_row(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
+    ui.allocate_ui_with_layout(
+        Vec2::new(0.0, 20.0),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            ui.set_min_height(20.0);
+            add(ui);
+        },
+    );
+}
+
+/// The game folder field's hint: required when the port starts the game itself.
+fn game_folder_hint(port_exe: &str) -> &'static str {
+    if crate::orchestrator::is_title_runner(Path::new(port_exe.trim())) {
+        r"Required: the game folder this port starts (never written to)"
+    } else {
+        r"Optional: protected game install directory (never written to)"
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -5465,6 +5577,27 @@ mod tests {
             .expect("Windows system fonts must load cleanly");
         apply_theme(&ctx, true);
         apply_theme(&ctx, false);
+    }
+
+    #[test]
+    fn screenshot_notice_wraps_in_a_narrow_run_panel() {
+        let ctx = egui::Context::default();
+        install_system_fonts(&ctx, &system_root_dir()).unwrap();
+        for dark in [true, false] {
+            apply_theme(&ctx, dark);
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(280.0, 400.0))),
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let width = ui.available_width();
+                    screenshot_notice(ui, &Palette::for_mode(dark), SCREENSHOT_REMINDER);
+                    assert!(ui.min_rect().width() <= width + 1.0);
+                    assert!(ui.min_rect().height() > 40.0);
+                });
+            });
+        }
     }
 
     #[test]
@@ -5490,6 +5623,63 @@ mod tests {
             assert!(size.x >= 720.0 && size.y >= 520.0, "{w}x{h} -> {size:?}");
             assert!(size.x <= (w - 48.0).max(720.0), "{w}x{h} -> {size:?}");
             assert!(size.y <= (h - 84.0).max(520.0), "{w}x{h} -> {size:?}");
+        }
+    }
+
+    /// Height of a `list_scroll` with `rows` rows of 60 points in the left
+    /// column of a page laid out like the App's (main scroll area, two columns
+    /// from 880 points on).
+    fn list_height_in_left_column(window_w: f32, rows: usize) -> f32 {
+        let ctx = egui::Context::default();
+        let mut height = 0.0;
+        // The scroll area settles on its size after the first frames.
+        for _ in 0..3 {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    Vec2::new(window_w, 900.0),
+                )),
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    egui::ScrollArea::vertical()
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            two_col_responsive(
+                                ui,
+                                &mut height,
+                                0.36,
+                                880.0,
+                                |height, ui| {
+                                    // The space the list takes in the page: the
+                                    // `inner_rect` it returns is not shrunk yet.
+                                    let taken = ui.scope(|ui| {
+                                        list_scroll("test_list", 300.0).show(ui, |ui| {
+                                            ui.spacing_mut().item_spacing.y = 0.0;
+                                            for _ in 0..rows {
+                                                ui.allocate_space(Vec2::new(100.0, 60.0));
+                                            }
+                                        });
+                                    });
+                                    *height = taken.response.rect.height();
+                                },
+                                |_, _| {},
+                            );
+                        });
+                });
+            });
+        }
+        height
+    }
+
+    #[test]
+    fn lists_use_their_full_height_in_two_columns() {
+        for window_w in [1600.0, 800.0] {
+            // More rows than fit: the full height, not egui's minimum of 64.
+            assert_eq!(list_height_in_left_column(window_w, 10), 300.0, "{window_w}");
+            // Fewer rows: no empty space below them.
+            assert_eq!(list_height_in_left_column(window_w, 2), 120.0, "{window_w}");
         }
     }
 
@@ -5557,9 +5747,6 @@ mod tests {
             ..GuiConfig::default()
         };
         let root_a = cfg.effective_results_root_for(Some(&cfg.profiles[0]));
-        assert_eq!(
-            root_a,
-            PathBuf::from(r"D:\Ports\A\mods\VIrage\results")
-        );
+        assert_eq!(root_a, PathBuf::from(r"D:\Ports\A\mods\VIrage\results"));
     }
 }

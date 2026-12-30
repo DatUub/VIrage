@@ -34,18 +34,22 @@ you unpack it.
 | Put the DLL, INI and tracks in place | Launcher | The DLL folder must hold `VIrage.ini`, `routes/` and `tracks/`, next to the DLL |
 | Turn the player's other mods off | Launcher | Only the VIrage DLL loads during a benchmark. Other mods change what is measured |
 | Start the game with the DLL and the settings below | Launcher | Environment variables of the game process |
-| Fly the track, measure, check each run, write the files, end the game | DLL | `auto_start` + `exit_after_run` |
+| Fly the track, measure, check each run, write the files, end the game | DLL | `VIRAGE_AUTO` + `VIRAGE_EXIT` |
 | Read the exit code and the files | Launcher | See [Results](#results) |
 | Show the result | Launcher | `report.html`, and the numbers of `series_summary.json` |
 
 ## Start a run
 
-Set these in the game's environment. They override `VIrage.ini`:
+Set these in the game's environment. They override `VIrage.ini`. The first two
+are required: without them the headless DLL stays on standby and changes nothing
+in the game, whatever `VIrage.ini` says. So it may stay in the player's mods
+folder, and a normal launch is never a benchmark (since 1.0.1; the 1.0.0 DLL
+starts a run on every launch):
 
 | Variable | Value | Why |
 | --- | --- | --- |
-| `VIRAGE_AUTO` | `1` | Start the series without a key press |
-| `VIRAGE_EXIT` | `1` | End the game when the series is done, with an exit code (below) |
+| `VIRAGE_AUTO` | `1`, required | Start the series |
+| `VIRAGE_EXIT` | `1`, required | End the game when the series is done, with an exit code (below). Without it there is no direct boot, and the player's own save would be used |
 | `VIRAGE_ROUTE` | `tracks/virage-reference.toml`, `routes/city_60s.flight`, … | What to fly. **Relative to the DLL folder, without `..`.** An absolute path is ignored with a warning, and the DLL then flies `city_60s` |
 | `VIRAGE_SERIES_DIR` | The run folder (absolute, local drive) | The DLL writes the series there instead of `VIrage\results\…` next to it |
 | `VIRAGE_RUNS` | `0` to `100` | Measured runs; `0` runs prewarming only (optional; INI default otherwise) |
@@ -54,11 +58,19 @@ Set these in the game's environment. They override `VIrage.ini`:
 | `BENCHMARK_METRICS_DIR` | Optional | Your own collector folder (see [Collector contract](collectors.md)); default `<series>/metrics` |
 | `BENCHMARK_PORT_MANIFEST` | Optional | Your `port.json` (see [Port settings](port-settings.md)) |
 
+See [PortWatch](portwatch.md) for the two reference presets and the rules for partial results after exit code 21.
+
 Other overrides exist (`VIRAGE_LABEL`, `VIRAGE_PRESET`, `VIRAGE_OVERLAY`, …):
 see `crates/model/src/config.rs`. The older `BENCHFLIGHT_*` names are still
 accepted as aliases for all of 1.x (with one warning line in the DLL log).
 Check a custom INI before you ship it with `VIrage-App check-ini VIrage.ini`
 (exit 0 = no warnings).
+
+### Diagnosing unexpected story scripts
+
+For a separate diagnostic launch with `VIRAGE_AUTO=1` and `VIRAGE_EXIT=1`, set `VIRAGE_TRACE_SCRIPTS=1` in the game's environment. With verified startup support, search `VIrage.log` for `script trace`. The first visible tick gives a baseline. Each newly observed active thread logs its tick, run ID (or `outside`), thread ID, hash and known startup name. Compare the times with the first appearance of black bars. Unknown hashes do not identify a mission by themselves.
+
+The trace only observes. Incomplete scans or dropped log lines leave gaps. An empty trace cannot prove that no script ran. Remove the variable before collecting benchmark results, since reading the list each tick adds work.
 
 ### Default tracks
 

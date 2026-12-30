@@ -454,9 +454,25 @@ impl Config {
                 legacy_used.join(", ")
             ));
         }
+        self.apply_portwatch();
         if self.measured_runs == 0 && self.warmup_runs_effective() == 0 {
             warnings.push("VIRAGE_RUNS=0 needs VIRAGE_WARMUP_RUNS=1; flying one measured run".into());
             self.measured_runs = 1;
+        }
+    }
+
+    /// Apply after INI and environment parsing so option order cannot change the run.
+    pub fn apply_portwatch(&mut self) {
+        if self.preset.is_portwatch() {
+            self.route = crate::track::REFERENCE_PATH.into();
+            self.proof_screenshots = true;
+            self.measured_runs = 1;
+            self.first_run_index = 1;
+            self.series_runs = Some(1);
+            self.warmup_runs = Some(1);
+            self.time_of_day = Override::Route;
+            self.weather = Override::Route;
+            self.disable_dof = Override::Route;
         }
     }
 
@@ -654,8 +670,10 @@ mod tests {
         let mut w = Vec::new();
         let c = Config::parse(SHIPPED_HEADLESS_INI, &mut w);
         assert!(w.is_empty(), "{w:?}");
+        // Off here: the headless build only starts when VIRAGE_AUTO=1 asks
+        // for it (#159).
         let expected = Config {
-            auto_start: true,
+            auto_start: false,
             exit_after_run: true,
             overlay: OverlayMode::Off,
             beep: false,

@@ -1449,7 +1449,9 @@
               "enum": [
                 "custom",
                 "1080p-standard",
-                "1440p-high"
+                "1440p-high",
+                "portwatch-series-x",
+                "portwatch-series-s"
               ]
             },
             "rated": {
@@ -1464,7 +1466,7 @@
         },
         "seal": {
           "type": "string",
-          "description": "VALIDATED \u00b7 1080P-STANDARD / VALIDATED \u00b7 1440P-HIGH, CUSTOM (NON-COMPLIANT: <reasons>), CUSTOM / UNRANKED (preset custom) or NOT RATED (prewarm run). Also in the CSV header (settings_seal) and the TXT summary."
+          "description": "VALIDATED \u00b7 1080P-STANDARD / VALIDATED \u00b7 1440P-HIGH / VALIDATED \u00b7 PORTWATCH-SERIES-X or PORTWATCH-SERIES-S (append FG not verified for manual review when unknown), CUSTOM (NON-COMPLIANT: <reasons>), CUSTOM / UNRANKED (preset custom) or NOT RATED (prewarm run). Also in the CSV header (settings_seal) and the TXT summary."
         }
       }
     },
@@ -1736,6 +1738,14 @@
                 "type": "integer",
                 "minimum": 1
               },
+              "render": {
+                "type": ["array", "null"],
+                "minItems": 2,
+                "maxItems": 2,
+                "items": { "type": "integer", "minimum": 0 }
+              },
+              "bytes": { "type": ["integer", "null"], "minimum": 1 },
+              "send_first": { "type": "boolean" },
               "height": {
                 "type": "integer",
                 "minimum": 1
@@ -1799,7 +1809,7 @@
         "object",
         "null"
       ],
-      "description": "The port's own settings for the run (docs/port-settings.md). port: the port running the game, from its executable or its manifest. source: manifest (the port published port.json), environment (the values of that port's own variables: VICTORY_*, KELVAROQ_*, VODKA_* and LARP_*, LARP_*, XEL_*; none set = its defaults, settings {}) or unknown. Settings whose value looks like a path, an address, a user or an environment reference, and variables that name files, folders, DLLs, the user, the machine or secrets, are left out. settings are compared; info (manifest only: build ids, live budgets) is recorded, never compared. fingerprint: port_cfg# + 12 hex digits of SHA-256 over virage.port_settings.v1, the port name and the sorted key=value settings; null when unknown. Two series of the same port whose fingerprints differ compare as PORT SETTINGS MISMATCH; two ports are compared and named. null when not recorded.",
+      "description": "The port's own settings for the run (docs/port-settings.md). port: the port running the game, from its executable or its manifest. source: manifest (the port published port.json), environment (the values of that port's own variables: VICTORY_*, KELVAROQ_*, VODKA_* and LARP_*, LARP_*; none set = its defaults, settings {}) or unknown. Settings whose value looks like a path, an address, a user or an environment reference, and variables that name files, folders, DLLs, the user, the machine or secrets, are left out. settings are compared; info (manifest only: build ids, live budgets) is recorded, never compared. fingerprint: port_cfg# + 12 hex digits of SHA-256 over virage.port_settings.v1, the port name and the sorted key=value settings; null when unknown. Two series of the same port whose fingerprints differ compare as PORT SETTINGS MISMATCH; two ports are compared and named. null when not recorded.",
       "required": [
         "source",
         "port",

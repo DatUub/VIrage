@@ -44,15 +44,13 @@ written here is what they follow.
    and version, what was run, status, exit code, what the verifier said.
    Unit tests alone are not enough.
    - Day-to-day: VODKA, with a warm-up run before the measured ones (its
-     first launch on a cold cache compiles pipelines), and Kelvaroq. Legend,
-     XEL and the full reference at the end of a feature or before a release
-     (J4).
+     first launch on a cold cache compiles pipelines), and Kelvaroq. Legend
+     and the full reference at the end of a feature or before a release (J4).
    - **No local setup for a port?** The author still runs every offline check
      (tests, packaging), writes "Pending reviewer validation (no local port
      setup)" in the table and lists the unrun checks under **Not validated**.
      The other maintainer runs the live check during the review, before
-     approving. A port neither of us has (XEL, Legend) waits until one of us
-     can run it.
+     approving. A port neither of us has waits until one of us can run it.
    - A pull request with no effect on the game (documentation, CI) writes
      "not applicable" and why.
    - **Say what is not validated**, and any run that failed on the way and
