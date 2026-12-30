@@ -734,6 +734,9 @@ class Injector(threading.Thread):
     FAST_SECONDS = 0.02
     # Once virage.dll is in the game: a pass may be measured from then on.
     SLOW_SECONDS = 0.25
+    # While the title lives, how long another process is looked at that often, then how often.
+    SETTLE_SECONDS = 30
+    SETTLED_SECONDS = 10
 
     def __init__(self, tree, dll, identity, marker, early=False):
         super().__init__(daemon=True, name="virage-injector")
@@ -748,6 +751,8 @@ class Injector(threading.Thread):
         self.titles = []
         self.error = None
         self._done = set()
+        # When each other process was first and last looked at.
+        self._looks = {}
         self._halt = threading.Event()
 
     def stop(self):
@@ -761,6 +766,20 @@ class Injector(threading.Thread):
         if "injected" in hows:
             return "injected"
         return "port" if hows or self.marker.exists() else "none"
+
+    def due(self, key):
+        """Whether to look at a process now. A look goes through every thread of the PC, too
+        much to repeat several times a second while a pass is measured. As long as a process
+        that runs the title lives, the others (its launcher, its helpers) are looked at that
+        often only at first, in case the engine starts again in one of them."""
+        now = time.monotonic()
+        first, last = self._looks.get(key, (now, None))
+        settled = last is not None and now - first >= self.SETTLE_SECONDS
+        if settled and now - last < self.SETTLED_SECONDS:
+            if not all(self.tree.ended(title) for title in self.titles):
+                return False
+        self._looks[key] = first, now
+        return True
 
     def runs_title(self, pid):
         """Whether process `pid` runs the title: its code does, or virage.dll is in it."""
@@ -781,7 +800,9 @@ class Injector(threading.Thread):
                 self.tree.refresh()
                 for member in self.tree.live():
                     key = (member["pid"], member["created"])
-                    if key in self._done or not self.runs_title(member["pid"]):
+                    if key in self._done or not self.due(key):
+                        continue
+                    if not self.runs_title(member["pid"]):
                         continue
                     self._done.add(key)
                     loaded = module_loaded(member["pid"], "virage.dll")

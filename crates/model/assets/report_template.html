@@ -1734,7 +1734,7 @@ footer .mark .url { color: var(--text-primary); font-weight: 600; margin-left: 1
   }
   function r2(v) { return Math.round(v * 100) / 100; }
 
-  function Recorder() { this.ops = []; }
+  function Recorder() { this.ops = []; this.plots = []; }
   for (const m of ['rect', 'line', 'path', 'text', 'textRun', 'clip', 'unclip']) {
     Recorder.prototype[m] = function () { this.ops.push([m, Array.prototype.slice.call(arguments)]); };
   }
@@ -1867,8 +1867,8 @@ footer .mark .url { color: var(--text-primary); font-weight: 600; margin-left: 1
     const pw = pr - pl, ph = pb - pt;
     // The overlay uses the very same plot rectangle, selection and zoom.
     // It isn't part of the drawing commands replayed for PNG and SVG.
-    p.plot = { left: pl, top: pt, width: pw, height: ph, series: series,
-      xDom: dom, yDom: [0, ytop], frameTimes: true, tip: frameTip(list), label: 'Inspect frame times' };
+    p.plots.push({ left: pl, top: pt, width: pw, height: ph, series: series,
+      xDom: dom, yDom: [0, ytop], frameTimes: true, tip: frameTip(list), label: 'Inspect frame times' });
     const X = function (x) { return pl + (x - dom[0]) / (dom[1] - dom[0]) * pw; };
     const Y = function (v) { return pt + (1 - v / ytop) * ph; };
     const ys = ticks(0, ytop, Math.max(3, Math.floor(ph / 45)));
@@ -1959,6 +1959,11 @@ footer .mark .url { color: var(--text-primary); font-weight: 600; margin-left: 1
       text(left, 97, sys, chartX - left - 12, 12, dim);
       if (q) {
         const Y = v => y + 92 - v * 80 / maxY;
+        // Each compact row inspects only its own run, on the shared axes.
+        p.plots.push({ left: chartX, top: y + 12, width: w, height: 80,
+          series: [{ xs: q.r.t, ys: q.r.dt, color: color(g), short: short(g), dom: dom }],
+          xDom: dom, yDom: [0, maxY], frameTimes: true, tip: frameTip([q]),
+          label: 'Inspect frame times for ' + sideName(g) });
         p.rect(chartX, y + 12, w, 80, cssVar('--surface-2'));
         p.clip(chartX, y + 12, w, 80);
         for (const ref of FPS_REFS) if (ref.y < maxY) p.line(chartX, Y(ref.y), right, Y(ref.y), cssVar('--axis'), 1);
@@ -2108,11 +2113,11 @@ footer .mark .url { color: var(--text-primary); font-weight: 600; margin-left: 1
     host.replaceChildren();
     hideTip();
     charts = charts.filter(function (c) { return c.wrap.isConnected; });
-    const plot = rec.plot;
-    if (!plot) return;
-    plot.preview = { left: 100 * plot.left / GW + '%', top: 100 * plot.top / h + '%',
-      width: 100 * plot.width / GW + '%', height: 100 * plot.height / h + '%' };
-    charts.push(new Chart(host, plot));
+    for (const plot of rec.plots) {
+      plot.preview = { left: 100 * plot.left / GW + '%', top: 100 * plot.top / h + '%',
+        width: 100 * plot.width / GW + '%', height: 100 * plot.height / h + '%' };
+      charts.push(new Chart(host, plot));
+    }
   }
   function fileStem() {
     const slug = function (s) { return String(s).replace(/[^A-Za-z0-9._-]+/g, '_').slice(0, 40).replace(/^[._-]+|[._-]+$/g, '') || 'side'; };
