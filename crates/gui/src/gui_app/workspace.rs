@@ -803,10 +803,6 @@ impl CompanionApp {
 
     fn test_screen(&mut self, ui: &mut Ui, p: &Palette) {
         let running = self.runner.as_ref().is_some_and(SeriesRunner::is_running);
-        if !running && !self.queue_running && !self.queue_waiting_idle {
-            let selected=self.workspace.builds.iter().copied().collect::<Vec<_>>();
-            self.show_shader_heap(ui,p,&selected);
-        }
         ui.horizontal_wrapped(|ui| {
             title(ui, p, "Choose what to test");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -972,6 +968,13 @@ impl CompanionApp {
             && let Some(&next) = self.workspace.builds.first()
         {
             self.config.selected_profile = next;
+        }
+        if !running && !self.queue_running && !self.queue_waiting_idle
+            && !self.workspace.builds.is_empty()
+        {
+            ui.add_space(6.);
+            let selected = self.workspace.builds.iter().copied().collect::<Vec<_>>();
+            self.show_shader_heap(ui, p, &selected);
         }
         ui.add_space(20.);
         let before = self.config.settings.clone();
