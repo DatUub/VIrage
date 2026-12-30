@@ -506,7 +506,7 @@ pub fn series_summary(runs: &[(String, Value)], runs_planned: u32, notes: Vec<St
     let modes:std::collections::BTreeSet<_>=valid.iter().map(|d|d["native_mode"].as_str().unwrap_or("standard_or_unknown")).collect();
     if modes.iter().any(|mode|*mode!="standard_or_unknown"){doc["native_modes"]=json!(modes);}
     // Keep old summaries reproducible. Older captures gain diagnostics when rendered.
-    let caps:std::collections::BTreeSet<_>=valid.iter().filter(|d| d.get("suspected_fps_cap").is_some()).filter_map(|d|crate::report::suspected_cap(d)).collect();
+    let caps:std::collections::BTreeSet<_>=valid.iter().filter(|d| !d["suspected_fps_cap"].is_null()).filter_map(|d|crate::report::suspected_cap(d)).collect();
     if !caps.is_empty() {
         doc["suspected_fps_caps"]=json!(caps);
         warnings_for_caps(&mut doc);
