@@ -9,6 +9,8 @@ In VIrage-App update the mod and tracks, select **PortWatch Series X** or **Port
 
 A wrong or unknown level for either shadow setting prevents a validated seal. Check both values in `settings.start.advanced.rtDirectionalShadows` and `settings.start.advanced.rtLocalShadows`. The same values must hold through the end of the run.
 
+**Coroq 1.6.0 and Series X.** Coroq can keep both RT shadow settings at Low even when Ultra is selected. Set `COROQ_RT_SUN_ABOVE_LOW=1` and `COROQ_RT_LOCAL_SHADOWS_ABOVE_RETAIL=1` in the environment that starts Coroq, then check that both recorded settings are Ultra. A run can pass file verification and still miss the Series X seal. Series S requires Low.
+
 Both presets select the shipped `virage-reference` track. Each of its seven passes runs twice in one session, first a prewarm and then one measurement. Allow about 25 minutes for all seven passes including prewarm on VODKA Continued 1.1.3. Timing varies by system. Keep the entire folder for verification. Upload **all JSON files**, preserving each pass folder so repeated filenames stay separate. Do not mix sessions.
 
 ## Launchers
