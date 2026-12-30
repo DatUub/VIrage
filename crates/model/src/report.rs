@@ -858,10 +858,15 @@ pub fn suspected_cap(doc: &Value) -> Option<u32> {
     let fps=doc["avg_fps"].as_f64()?;
     let cap=[24_u32,25,30,40,45,48,50,60,72,75,80,85,90,100,120,125,144,150,160,165,180,200,240,300,360,480]
         .into_iter().find(|&v|(fps/f64::from(v)-1.).abs() <= 0.003)?;
-    let target=1000./f64::from(cap);
-    if doc["delta_p95_ms"].as_f64()? > target*0.01 {return None;}
-    for key in ["p50_ms","p95_ms","p99_ms"] {
-        if (doc[key].as_f64()? / target - 1.).abs()>0.012 {return None;}
+    let target = 1000. / f64::from(cap);
+    // A real limiter can alternate short and long frames. Look at the
+    // upper tail, not consecutive-frame differences or the median.
+    // If even P95 is faster than the target, isolated stalls can pull
+    // the average down to a common cap. Retain the old lower tolerance.
+    for key in ["p95_ms", "p99_ms"] {
+        if !(target * 0.988..=target * 1.1).contains(&doc[key].as_f64()?) {
+            return None;
+        }
     }
     Some(cap)
 }
@@ -870,13 +875,27 @@ pub fn suspected_cap(doc: &Value) -> Option<u32> {
 fn cap_needs_a_flat_measured_cadence() {
     let mut d=json!({"valid":true,"frames":1800,"avg_fps":29.97,"duration_s":60.0,"p50_ms":33.33,"p95_ms":33.4,"p99_ms":33.5,"delta_p95_ms":0.07});
     assert_eq!(suspected_cap(&d), Some(30));
-    for (field,v) in [("avg_fps",json!(31)),("p99_ms",json!(38)),("delta_p95_ms",json!(0.9)),("duration_s",json!(2)),("valid",json!(false)),("is_warmup_run",json!(true))] {
+    for (field,v) in [("avg_fps",json!(31)),("p99_ms",json!(38)),("p95_ms",json!(37.0)),("p99_ms",Value::Null),("frames",json!(119)),("duration_s",json!(2)),("valid",json!(false)),("is_warmup_run",json!(true))] {
         let mut varied=d.clone(); varied[field]=v; assert_eq!(suspected_cap(&varied),None);
     }
     d["avg_fps"]=json!(144);
     for f in ["p50_ms","p95_ms","p99_ms"]{d[f]=json!(6.945);}
     d["delta_p95_ms"]=json!(0.01);
     assert_eq!(suspected_cap(&d),Some(144));
+}
+
+#[test]
+fn cap_detects_both_reported_30_fps_runs_and_rejects_a_broader_tail() {
+    // Measured aggregates from #205, with a synthetic duration and frame count.
+    for (fps, p95, p99, delta) in [(29.99, 34.15, 34.59, 1.72), (30.0, 34.97, 36.09, 3.54)] {
+        let mut d = json!({"valid":true,"frames":1800,"avg_fps":fps,"duration_s":60.0,
+                           "p95_ms":p95,"p99_ms":p99,"delta_p95_ms":delta});
+        assert_eq!(suspected_cap(&d), Some(30));
+        for (factor, expected) in [(1.10, Some(30)), (1.101, None), (1.17, None)] {
+            d["p99_ms"] = json!(1000. / 30. * factor);
+            assert_eq!(suspected_cap(&d), expected);
+        }
+    }
 }
 
 /// `flown_m` of a run document from its members (see [`RunReport::flown_m`]).
@@ -1865,8 +1884,11 @@ pub fn validate_run(doc: &Value) -> Result<(), Vec<String>> {
         }
         Some(_) => errs.push("`collectors` must be null or an array".into()),
     }
-    // Absent in documents written before it was recorded.
-    if let Some(cap)=doc.get("suspected_fps_cap") && *cap!=json!(suspected_cap(doc)) {
+    // Older builds omitted the advisory or wrote null for a less steady cap.
+    // Always check a reported numeric cap against the measured statistics.
+    if let Some(cap) = doc.get("suspected_fps_cap").filter(|v| !v.is_null())
+        && *cap != json!(suspected_cap(doc))
+    {
         errs.push("suspected_fps_cap disagrees with the frame statistics".into());
     }
     if let Some(bytes)=doc.get("nvidia_shader_heap_bytes") && !bytes.is_null() && bytes.as_u64().and_then(|v|u32::try_from(v).ok()).is_none() {
@@ -2382,6 +2404,31 @@ pub(crate) mod tests {
             canonical_json(&v),
             r#"{"A":true,"a":{"c":null,"z":[{"x":"é\"","y":2}]},"b":1}"#
         );
+    }
+
+    #[test]
+    fn fast_frames_with_periodic_stalls_are_not_a_60_fps_lock() {
+        // 99 frames at 61 fps, then a 40 ms frame, repeated six times.
+        let doc = sample_report(1, 61., true).to_json(&Config::default());
+        assert!((doc["avg_fps"].as_f64().unwrap() - 60.).abs() <= 0.18);
+        assert_eq!(suspected_cap(&doc), None);
+    }
+
+    #[test]
+    fn old_null_cap_keeps_its_summary_while_display_can_detect_the_limit() {
+        let mut doc = sample_report(1, 60.0, true).to_json(&Config::default());
+        for (field, value) in [("frames",json!(1800)),("avg_fps",json!(30.)),("native_engine_fps",json!(30.)),("duration_s",json!(60.)),
+            ("p95_ms",json!(34.97)),("p99_ms",json!(36.09)),("suspected_fps_cap",Value::Null)] {
+            doc[field] = value;
+        }
+        let summary = |d: &Value| crate::series::series_summary(&[("run01.json".into(), d.clone())],1,vec![]);
+        assert_eq!(suspected_cap(&doc),Some(30));
+        assert!(validate_run(&doc).is_ok(), "{:?}", validate_run(&doc));
+        assert!(summary(&doc).get("suspected_fps_caps").is_none());
+        doc["suspected_fps_cap"] = json!(60);
+        assert!(validate_run(&doc).unwrap_err().iter().any(|e|e.contains("suspected_fps_cap")));
+        doc["suspected_fps_cap"] = json!(30);
+        assert_eq!(summary(&doc)["suspected_fps_caps"],json!([30]));
     }
 
     #[test]
