@@ -809,6 +809,25 @@ fn series_color(p: &Palette, i: usize) -> Color32 {
     Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8)
 }
 
+fn comparison_name(entries: &[&Entry], i: usize) -> String {
+    let entry = entries[i];
+    if entries
+        .iter()
+        .filter(|e| e.build == entry.build)
+        .nth(1)
+        .is_some()
+    {
+        format!(
+            "{} · {} · {}",
+            char::from(LETTERS[i]),
+            when(&entry.date),
+            entry.build
+        )
+    } else {
+        entry.build.clone()
+    }
+}
+
 fn metric(row: &SeriesRow, key: &str) -> Option<f64> {
     let v: Vec<_> = row
         .valid_docs
@@ -1000,7 +1019,7 @@ impl ComparisonView {
                         ui.add_sized(
                             [build_w, 30.],
                             egui::Label::new(
-                                RichText::new(&e.build)
+                                RichText::new(comparison_name(entries, i))
                                     .font(font_semibold(14.))
                                     .color(p.text_primary),
                             )
@@ -1068,6 +1087,17 @@ impl ComparisonView {
     }
 }
 
+// A moving cursor can enter last frame's tooltip. Keep sampling underneath
+// that layer, but never through an open dialog or outside a scrolling pane.
+fn plot_pointer(ui: &Ui, resp: &egui::Response) -> Option<Pos2> {
+    let pos = ui.ctx().pointer_hover_pos()?;
+    let layer = ui.ctx().layer_id_at(pos)?;
+    (ui.is_enabled()
+        && resp.interact_rect.contains(pos)
+        && (resp.hovered() || layer.order == egui::Order::Tooltip))
+        .then_some(pos)
+}
+
 fn chart(ui: &mut Ui, p: &Palette, entries: &[(usize, &Entry)], fps: bool) {
     if entries.iter().all(|(_, e)| e.history.is_empty()) {
         small(ui, p, "Frame data unavailable for this selection.");
@@ -1089,9 +1119,16 @@ fn chart(ui: &mut Ui, p: &Palette, entries: &[(usize, &Entry)], fps: bool) {
         if fps {
             "First valid measurement per build · Average fps over short intervals · Hover to inspect"
         } else {
-            "First valid measurement · Milliseconds, lower is better · Peaks over 50 ms marked in red"
+            "First valid measurement · Hover for elapsed time, fps and peak frame time"
         },
     );
+    if !fps {
+        ui.horizontal_wrapped(|ui| {
+            ui.colored_label(series_color(p, 0), "● Up to 16.7 ms");
+            ui.colored_label(p.amber, "● Over 16.7 ms");
+            ui.colored_label(p.rose, "● Peak over 50 ms");
+        });
+    }
     let (outer, resp) =
         ui.allocate_exact_size(Vec2::new(ui.available_width(), 210.), Sense::hover());
     let rect = Rect::from_min_max(
@@ -1102,7 +1139,7 @@ fn chart(ui: &mut Ui, p: &Palette, entries: &[(usize, &Entry)], fps: bool) {
     let get = |v: f32| if fps { 1000. / v.max(0.01) } else { v };
     let mut samples = entries
         .iter()
-        .flat_map(|(_, e)| e.history.iter().map(|(v, _)| get(*v)))
+        .flat_map(|(_, e)| e.history.iter().map(|(_, v, _)| get(*v)))
         .collect::<Vec<_>>();
     samples.sort_by(f32::total_cmp);
     let ymax = if fps {
@@ -1136,68 +1173,84 @@ fn chart(ui: &mut Ui, p: &Palette, entries: &[(usize, &Entry)], fps: bool) {
             p.text_dim,
         );
     }
+    let hover = plot_pointer(ui, &resp)
+        .filter(|pos| rect.contains(*pos))
+        .map(|mouse| ((mouse.x - rect.left()) / rect.width().max(1.)).clamp(0., 1.));
+    if let Some(f) = hover {
+        painter.vline(point(f, 0.).x, rect.y_range(), Stroke::new(1.0_f32, p.text_dim));
+    }
+    let mut readings = Vec::new();
     for &(i, e) in entries {
-        let max = e.history.len().saturating_sub(1).max(1) as f32;
-        let mut line = Vec::new();
-        for (k, &(v, peak)) in e.history.iter().enumerate() {
-            let x = k as f32 / max;
-            let pos = point(x, get(v));
-            line.push(pos);
+        let Some(&(end_s, _, _)) = e.history.last() else {
+            continue;
+        };
+        let duration = end_s.max(0.001);
+        let mut last = None;
+        let mut start = 0.;
+        let mut inspected = false;
+        for &(t, v, peak) in &e.history {
+            let frac = t / duration;
+            let pos = point(frac, get(v));
+            let ink = if fps {
+                series_color(p, i)
+            } else if v > 50. {
+                p.rose
+            } else if v > 16.7 {
+                p.amber
+            } else {
+                series_color(p, 0)
+            };
             if !fps {
-                let spike = point(x, peak);
+                let spike = point(frac, peak);
                 painter.line_segment(
                     [pos, spike],
-                    Stroke::new(1.0_f32, if peak > 50. { p.rose } else { p.border_strong }),
+                    Stroke::new(
+                        1.0_f32,
+                        if peak > 50. {
+                            p.rose
+                        } else {
+                            ink.gamma_multiply(0.4)
+                        },
+                    ),
                 );
                 if peak > 50. {
                     painter.circle_filled(spike, 2.7, p.rose);
                 }
             }
-        }
-        if line.len() > 1 {
-            painter.add(egui::Shape::line(
-                line,
-                Stroke::new(
-                    1.8_f32,
-                    if fps {
-                        series_color(p, i)
-                    } else {
-                        p.text_primary
-                    },
-                ),
-            ));
+            painter.line_segment(
+                [last.unwrap_or(point(0., get(v))), pos],
+                Stroke::new(1.8_f32, ink),
+            );
+            if let Some(f) = hover
+                && !inspected
+                && frac >= f
+            {
+                inspected = true;
+                painter.circle_filled(point(f, get(v)), 4., ink);
+                let name = if entries.len() > 4 {
+                    char::from(LETTERS[i]).to_string()
+                } else if fps {
+                    format!("{} · {}", char::from(LETTERS[i]), e.build)
+                } else {
+                    e.build.clone()
+                };
+                readings.push((
+                    ink,
+                    format!(
+                        "{name} · {start:.2}–{t:.2} s · {:.1} fps · {v:.2} ms · {peak:.1} ms peak",
+                        1000. / v
+                    ),
+                ));
+            }
+            last = Some(pos);
+            start = t;
         }
     }
-    if let Some(mouse) = resp.hover_pos() {
-        let f = ((mouse.x - rect.left()) / rect.width()).clamp(0., 1.);
-        painter.vline(
-            point(f, 0.).x,
-            rect.y_range(),
-            Stroke::new(1.0_f32, p.text_dim),
-        );
-        resp.on_hover_ui(|ui| {
-            for &(i, e) in entries {
-                if let Some(&(v, peak)) = e
-                    .history
-                    .get((f * e.history.len().saturating_sub(1) as f32).round() as usize)
-                {
-                    if entries.len() > 4 {
-                        ui.colored_label(
-                            series_color(p, i),
-                            format!(
-                                "{}   {:.1} fps   ·   {v:.2} ms",
-                                char::from(LETTERS[i]),
-                                1000. / v
-                            ),
-                        );
-                    } else {
-                        ui.label(format!(
-                            "{} · {:.1} fps · {v:.2} ms · {peak:.1} ms peak",
-                            e.build,
-                            1000. / v
-                        ));
-                    }
-                }
+    if let Some(f) = hover {
+        egui::Tooltip::for_widget(&resp).at_pointer().show(|ui| {
+            ui.strong(format!("{:.1}% of measured time", f * 100.));
+            for (color, text) in readings {
+                ui.colored_label(color, text);
             }
         });
     }
@@ -1231,7 +1284,7 @@ fn scene_bars(ui: &mut Ui, p: &Palette, groups: &[Vec<&SeriesRow>]) {
                         .find(|r| same_route(scene, r) || r.dir == scene.dir)
                         && let Some(avg) = r.avg_fps
                     {
-                        let (rect, _) = ui.allocate_exact_size(
+                        let (rect, resp) = ui.allocate_exact_size(
                             Vec2::new(ui.available_width(), 17.),
                             Sense::hover(),
                         );
@@ -1246,11 +1299,21 @@ fn scene_bars(ui: &mut Ui, p: &Palette, groups: &[Vec<&SeriesRow>]) {
                             bar,
                             3,
                             if groups.len() == 1 {
-                                p.text_secondary
+                                p.emerald
                             } else {
                                 series_color(p, i)
                             },
                         );
+                        if plot_pointer(ui, &resp).is_some() {
+                            egui::Tooltip::for_widget(&resp).at_pointer().show(|ui| {
+                                ui.strong(format!("{} · {}", char::from(LETTERS[i]), name));
+                                ui.label(format!(
+                                    "{avg:.1} fps average · {} fps 1% low · {} ms P99",
+                                    value(r.low_1pct_fps),
+                                    value(r.p99_ms)
+                                ));
+                            });
+                        }
                         if let Some(low) = r.low_1pct_fps {
                             ui.painter().vline(
                                 bar.left() + low.min(avg) as f32 * scale,
@@ -1288,52 +1351,73 @@ fn hardware(ui: &mut Ui, p: &Palette, d: &Value) {
         ("commit_mb", "Commit"),
     ];
     let mut traces = Vec::new();
-    for (key, name) in fields {
+    for (id, (key, name)) in fields.into_iter().enumerate() {
         if let Some(k) = cols.and_then(|cols| cols.iter().position(|v| v == key))
             && let Some(data) = data
         {
+            // Null samples must leave a gap rather than shifting later readings.
             let vs = data
                 .iter()
-                .filter_map(|a| a.get(k)?.as_f64().map(|v| v as f32))
+                .map(|a| a.get(k)?.as_f64().map(|v| v as f32))
                 .collect::<Vec<_>>();
-            if !vs.is_empty() {
-                traces.push((name, vs));
+            if vs.iter().any(Option::is_some) {
+                traces.push((name, series_color(p, [0, 4, 2, 1][id]), vs));
             }
         }
     }
-    if !traces.is_empty() {
-        let n = if ui.available_width() > 660. { 4 } else { 2 };
-        for chunk in traces.chunks(n) {
-            ui.columns(chunk.len(), |cols| {
-                for ((name, vs), ui) in chunk.iter().zip(cols) {
-                    let peak = vs.iter().copied().fold(0.0_f32, f32::max);
-                    let low = vs.iter().copied().fold(peak, f32::min);
-                    small(ui, p, *name);
-                    ui.label(
-                        RichText::new(format!("{:.2} GiB peak", peak / 1024.))
-                            .font(font_semibold(15.)),
-                    );
-                    let (rect, _) = ui
-                        .allocate_exact_size(Vec2::new(ui.available_width(), 36.), Sense::hover());
-                    let pts = vs
-                        .iter()
-                        .enumerate()
-                        .map(|(k, y)| {
-                            Pos2::new(
-                                rect.left() + k as f32 / vs.len() as f32 * rect.width(),
-                                rect.bottom() - (y - low) / (peak - low).max(1.) * rect.height(),
-                            )
-                        })
-                        .collect::<Vec<_>>();
-                    if pts.len() > 1 {
-                        ui.painter().add(egui::Shape::line(
-                            pts,
-                            Stroke::new(1.2_f32, p.text_secondary),
-                        ));
+    let n = if ui.available_width() > 660. { 4 } else { 2 };
+    for chunk in traces.chunks(n) {
+        ui.columns(chunk.len(), |cols| {
+            for ((name, ink, vs), ui) in chunk.iter().zip(cols) {
+                let peak = vs.iter().flatten().copied().fold(0.0_f32, f32::max);
+                let low = vs.iter().flatten().copied().fold(peak, f32::min);
+                ui.colored_label(*ink, *name);
+                ui.label(
+                    RichText::new(format!("{:.2} GiB peak", peak / 1024.)).font(font_semibold(15.)),
+                );
+                let (rect, resp) =
+                    ui.allocate_exact_size(Vec2::new(ui.available_width(), 44.), Sense::hover());
+                let span = vs.len().saturating_sub(1).max(1) as f32;
+                let x = |k: usize| rect.left() + k as f32 / span * rect.width();
+                let point = |k, v: f32| {
+                    Pos2::new(
+                        x(k),
+                        rect.bottom()
+                            - 3.
+                            - (v - low) / (peak - low).max(1.) * (rect.height() - 6.),
+                    )
+                };
+                let mut last = None;
+                for (k, v) in vs.iter().enumerate() {
+                    let pos = v.map(|v| point(k, v));
+                    if let Some(cur) = pos {
+                        if let Some(prev) = last {
+                            ui.painter()
+                                .line_segment([prev, cur], Stroke::new(1.8_f32, *ink));
+                        } else {
+                            ui.painter().circle_filled(cur, 2., *ink);
+                        }
                     }
+                    last = pos;
                 }
-            });
-        }
+                if let Some(mouse) = plot_pointer(ui, &resp) {
+                    let f = ((mouse.x - rect.left()) / rect.width().max(1.)).clamp(0., 1.);
+                    let k = ((f * span).round() as usize).min(vs.len() - 1);
+                    ui.painter()
+                        .vline(x(k), rect.y_range(), Stroke::new(1.0_f32, p.text_dim));
+                    let value = if let Some(v) = vs[k] {
+                        ui.painter().circle_filled(point(k, v), 4., *ink);
+                        format!("{:.2} GiB", v / 1024.)
+                    } else {
+                        "No sample".into()
+                    };
+                    egui::Tooltip::for_widget(&resp).at_pointer().show(|ui| {
+                        ui.strong(format!("{name} · {value}"));
+                        ui.label(format!("Sample {} of {}", k + 1, vs.len()));
+                    });
+                }
+            }
+        });
     }
     let text = |key| d.pointer(key).and_then(|v| v.as_str()).unwrap_or("Unknown");
     small(
@@ -1571,7 +1655,12 @@ impl CompanionApp {
                     .enumerate()
                 {
                     let e = &self.workspace.lib.info[&r.dir];
-                    let text = format!("●   {}   {}    ×", e.build, when(&e.date));
+                    let text = format!(
+                        "● {}   {}   {}    ×",
+                        char::from(LETTERS[k]),
+                        e.build,
+                        when(&e.date)
+                    );
                     if ui
                         .add(
                             egui::Button::new(
@@ -1739,7 +1828,7 @@ impl CompanionApp {
         {
             format!(
                 "{}  {:+.1}% average fps",
-                entries[1].build,
+                comparison_name(&entries, 1),
                 100. * (b - a) / a
             )
         } else {
@@ -1755,40 +1844,11 @@ impl CompanionApp {
             p,
             format!(
                 "Compared with {} · {}. Averages describe these runs only.",
-                entries[0].build, entries[0].test
+                comparison_name(&entries, 0),
+                entries[0].test
             ),
         );
         ui.add_space(14.);
-        if rows.len() < 4 {
-            heading(ui, p, "Settings");
-        }
-        ui.colored_label(
-            if matched { p.emerald } else { p.amber },
-            match cmp.verdict.as_str() {
-                settings::FAIR_MATCH => "Game settings match",
-                settings::MISMATCH => "Game settings differ",
-                _ => "Game settings could not be verified",
-            },
-        );
-        if !rows.iter().all(|r| good(r)) {
-            ui.colored_label(
-                p.amber,
-                "At least one result has missing or invalid measurements. Review its checks.",
-            );
-        }
-        if variation {
-            ui.colored_label(p.amber,"The ports report different upscaler settings. Check the picture quality before comparing fps.");
-        }
-        if uncertainty {
-            ui.colored_label(p.amber,"Active upscaler not confirmed by every port. Loaded DLLs alone cannot identify it.");
-        }
-        for warning in &cmp.warnings {
-            ui.colored_label(p.amber, warning);
-        }
-        for d in cmp.differences.iter().take(5) {
-            ui.label(format!("{}    {}", d.setting, d.values.join(" / ")));
-        }
-        ui.add_space(12.);
         let same = rows.iter().all(|r| same_route(rows[0], r));
         let view = &mut self.workspace.comparison;
         view.sync(&rows);
@@ -1823,7 +1883,7 @@ impl CompanionApp {
                                     _ => metric(x, "stutter_pct"),
                                 };
                                 let mut text = match i {
-                                    0 => e.build.clone(),
+                                    0 => comparison_name(&entries, k),
                                     1 => resolution(r),
                                     2 => e.upscaler.clone(),
                                     _ => value(number(r)),
@@ -1853,6 +1913,37 @@ impl CompanionApp {
                     }
                 });
         }
+        ui.add_space(12.);
+        if rows.len() < 4 {
+            heading(ui, p, "Settings");
+        }
+        ui.colored_label(
+            if matched { p.emerald } else { p.amber },
+            match cmp.verdict.as_str() {
+                settings::FAIR_MATCH => "Game settings match",
+                settings::MISMATCH => "Game settings differ",
+                _ => "Game settings could not be verified",
+            },
+        );
+        if !rows.iter().all(|r| good(r)) {
+            ui.colored_label(
+                p.amber,
+                "At least one result has missing or invalid measurements. Review its checks.",
+            );
+        }
+        if variation {
+            ui.colored_label(p.amber,"The ports report different upscaler settings. Check the picture quality before comparing fps.");
+        }
+        if uncertainty {
+            ui.colored_label(p.amber,"Active upscaler not confirmed by every port. Loaded DLLs alone cannot identify it.");
+        }
+        for warning in &cmp.warnings {
+            ui.colored_label(p.amber, warning);
+        }
+        for d in cmp.differences.iter().take(5) {
+            ui.label(format!("{}    {}", d.setting, d.values.join(" / ")));
+        }
+        ui.add_space(12.);
         if same {
             let curves = view
                 .lines
