@@ -189,7 +189,9 @@ See the [scenario guide](scenarios.md) and [results guide](results.md).
 
 ## Native executables in VIrage-App (experimental)
 
-In Settings, choose a separate profile for the built executable and select its launch mode.
+Choose a separate profile for the built executable and select its launch mode.
+Select a mods folder that the native executable already reads. The App installs
+VIrage there, but changing this path does not change the native loader's search path.
 Hustler receives the game folder through LARP_GAME_DIR and Clancy through CLANCY_GAME_DIR.
 Choose local assets only if the built executable finds its own assets. Leave the mode
 on Standard for the ordinary launcher, even when both files have the same name.
