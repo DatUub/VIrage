@@ -16,6 +16,13 @@ use virage_model::config::local_absolute_dir;
 
 use crate::app_state::{LaunchMode, PortProfile, RunMode, RunSettings, sanitize_label};
 
+pub fn heap_bytes(path:&Path)->Option<u32>{
+    #[cfg(windows)]
+    { virage_sys::shader_heap::shader_heap_bytes(path) }
+    #[cfg(not(windows))]
+    { let _=path; None }
+}
+
 /// One port process invocation inside a benchmark series.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LaunchStep {

@@ -8,6 +8,7 @@ pub(super) struct Workspace {
     pub lib: library::Library,
     pub builds: BTreeSet<usize>,
     pub comparison: manager::ComparisonView,
+    heap_cache: std::collections::BTreeMap<PathBuf, Option<u32>>,
     pub external: Vec<PathBuf>,
     pub rescan: bool,
     pub search: String,
@@ -644,6 +645,34 @@ impl CompanionApp {
         }
     }
 
+    fn show_shader_heap(&mut self, ui: &mut Ui, p: &Palette, selected: &[usize]) {
+        for i in selected {
+            let Some(profile) = self.config.profiles.get(*i) else {
+                continue;
+            };
+            let path = Path::new(profile.port_exe.trim());
+            if !path.is_file() {
+                continue;
+            }
+            let bytes = *self
+                .workspace
+                .heap_cache
+                .entry(path.to_owned())
+                .or_insert_with(|| crate::orchestrator::heap_bytes(path));
+            let (low, description) = shader_heap_note(bytes);
+            if low {
+                ui.colored_label(p.amber, format!("{} · {description}", profile.name));
+            } else {
+                small(ui, p, format!("{} · {description}", profile.name));
+            }
+        }
+        if !self.workspace.heap_cache.is_empty()
+            && ui.small_button("Refresh driver settings").clicked()
+        {
+            self.workspace.heap_cache.clear();
+        }
+    }
+
     fn test_actions(&mut self, ui: &mut Ui, p: &Palette) {
         let selected = self.workspace.builds.iter().copied().collect::<Vec<_>>();
         let mut error = None;
@@ -940,6 +969,13 @@ impl CompanionApp {
         {
             self.config.selected_profile = next;
         }
+        if !running && !self.queue_running && !self.queue_waiting_idle
+            && !self.workspace.builds.is_empty()
+        {
+            ui.add_space(6.);
+            let selected = self.workspace.builds.iter().copied().collect::<Vec<_>>();
+            self.show_shader_heap(ui, p, &selected);
+        }
         ui.add_space(20.);
         let before = self.config.settings.clone();
         let s = &mut self.config.settings;
@@ -1161,4 +1197,25 @@ fn disclosure(ui: &mut Ui, p: &Palette, name: &str, summary: &str, open: bool) -
         p.text_secondary,
     );
     r.clicked()
+}
+
+fn shader_heap_note(bytes: Option<u32>) -> (bool, String) {
+    match bytes {
+        Some(n) if n < 2048 * 1024 * 1024 => (
+            true,
+            format!(
+                "NVIDIA shader heap · {} MiB. For ports requiring 2048 MiB, use the port's own profile setup before testing.",
+                n / 1048576
+            ),
+        ),
+        Some(n) => (false, format!("NVIDIA shader heap · {} MiB", n / 1048576)),
+        None => (false, "NVIDIA shader heap · Not available".to_owned()),
+    }
+}
+
+#[test]
+fn shader_heap_is_advisory_only_when_known_and_low() {
+    assert!(!shader_heap_note(None).0);
+    assert!(shader_heap_note(Some(1024 * 1048576)).0);
+    assert!(!shader_heap_note(Some(2048 * 1048576)).0);
 }

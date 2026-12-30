@@ -67,6 +67,9 @@ VIrage-App resolve-track <track.toml> [--json]
     and track_sha256 as JSON (schema virage.resolved_track v1). Exit code 2 when
     the track is invalid; the message names the mistake.
 
+VIrage-App check-heap <program.exe>
+    Read the NVIDIA shader heap for a program. Null means unavailable.
+
 VIrage-App check-ini <VIrage.ini>
     Prints every setting as VIrage reads the file (defaults filled in) and
     a warning for every line it does not accept. Exit code 1 with warnings.
@@ -159,6 +162,7 @@ enum Command {
     Verify(VerifyArgs),
     Report(ReportArgs),
     CheckIni(PathBuf),
+    CheckHeap(PathBuf),
     ResolveTrack(PathBuf),
     CheckIdle(CheckIdleArgs),
     Help,
@@ -241,6 +245,10 @@ fn parse_args(args: &[String]) -> Result<Command, UsageError> {
                 Ok(Command::ResolveTrack(PathBuf::from(file)))
             }
             _ => err("resolve-track needs exactly one track .toml (and optionally --json)"),
+        },
+        "check-heap" => match rest {
+            [file] => Ok(Command::CheckHeap(PathBuf::from(file))),
+            _ => err("check-heap needs exactly one executable path"),
         },
         "check-ini" => match rest {
             [file] => Ok(Command::CheckIni(PathBuf::from(file))),
@@ -854,6 +862,10 @@ fn run(args: &[String]) -> Result<bool, CliError> {
             let (text, ok) = verify_paths(&a)?;
             print!("{text}");
             Ok(ok)
+        }
+        Command::CheckHeap(path) => {
+            println!("{}", serde_json::json!({"nvidia_shader_heap_bytes":crate::orchestrator::heap_bytes(&path)}));
+            Ok(true)
         }
         Command::CheckIni(path) => {
             let text = std::fs::read_to_string(&path)

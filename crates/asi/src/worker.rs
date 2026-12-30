@@ -489,6 +489,7 @@ pub struct Context {
     pub system: SystemInfo,
     pub mod_sha256: String,
     pub port_sha256: String,
+    pub shader_heap_bytes: Option<u32>,
     pub notes: Vec<String>,
     /// One DXGI factory for the whole session (adapter choice for the
     /// telemetry and the background sampler of every run).
@@ -598,6 +599,7 @@ impl Context {
             // The whole series' measured runs, also when the runner flies
             // them in several processes.
             runs_planned: self.config.series_runs.unwrap_or(self.config.measured_runs),
+            nvidia_shader_heap_bytes: self.shader_heap_bytes,
             native_mode: std::env::var("VIRAGE_NATIVE_MODE").ok()
                 .filter(|s|matches!(s.as_str(),"native_hustler"|"native_clancy"|"native_local")),
             series_id: series_id.to_owned(),
@@ -1387,6 +1389,7 @@ fn setup(
             .join("; ")
     );
     let mod_sha256 = file_sha256(&paths.module).unwrap_or_default();
+    let shader_heap_bytes = virage_sys::shader_heap::shader_heap_bytes(&paths.host_exe);
     let port_sha256 = file_sha256(&paths.host_exe).unwrap_or_default();
     info!("sha256 of {}: {mod_sha256}", file_name_of(&paths.module));
     log::flush();
@@ -1608,6 +1611,7 @@ fn setup(
         system,
         mod_sha256,
         port_sha256,
+        shader_heap_bytes,
         notes,
         dxgi,
         settings,
@@ -2739,6 +2743,7 @@ mod tests {
             },
             mod_sha256: "1".repeat(64),
             port_sha256: "2".repeat(64),
+            shader_heap_bytes: None,
             notes: Vec::new(),
             dxgi: None,
             settings: Err("settings reader off in this test".into()),

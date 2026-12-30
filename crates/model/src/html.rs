@@ -472,6 +472,7 @@ fn system_json(d: &Value) -> Value {
         (os, _) => os.map(str::to_owned),
     };
     json!({
+        "shader_heap_bytes": d.get("nvidia_shader_heap_bytes"),
         "cpu": text(sys.get("cpu")).map(cpu_short),
         "threads": sys.get("logical_cores").and_then(Value::as_u64).filter(|n| *n > 0),
         "ram_gib": whole_gib(sys.get("ram_mb").and_then(Value::as_u64)),
