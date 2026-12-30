@@ -257,3 +257,40 @@ def test_the_injector_leaves_a_process_that_loaded_the_dll(monkeypatch, tmp_path
         time.sleep(0.01)
     injector.stop()
     assert calls == [] and injector.outcome() == "port"
+
+
+def test_the_injector_seldom_looks_beside_a_living_title(monkeypatch, tmp_path):
+    """Looking for the title goes through every thread of the PC: it must not go on for a
+    launcher or a helper of the engine while a pass is measured."""
+    tree = FakeTree()
+    looked = []
+    monkeypatch.setattr(record.Injector, "SLOW_SECONDS", 0.01)
+    monkeypatch.setattr(record.Injector, "SETTLE_SECONDS", 0.1)
+    monkeypatch.setattr(record, "module_loaded", lambda pid, name: False)
+    monkeypatch.setattr(record, "inject", lambda pid, dll: None)
+    monkeypatch.setattr(
+        record, "title_code_running", lambda pid, identity: looked.append(pid) or pid in engines
+    )
+    engines = {2, 4}
+    injector = watch(tree, tmp_path)
+    injector.start()
+    try:
+        tree.members.append({"pid": 2, "created": 11})
+        wait_until(lambda: injector.titles)
+        # A helper the engine starts later.
+        tree.members.append({"pid": 3, "created": 12})
+        wait_until(lambda: 3 in looked)
+        time.sleep(0.3)
+        looked.clear()
+        time.sleep(0.2)
+        assert looked == []
+        # A new process is looked at right away: the engine may start again in it.
+        tree.members.append({"pid": 4, "created": 13})
+        wait_until(lambda: len(injector.titles) == 2)
+        assert set(looked) == {4}
+        # Once the title has ended, all are: it may start in one that was there already.
+        engines.add(3)
+        tree.members[:] = [m for m in tree.members if m["pid"] not in (2, 4)]
+        wait_until(lambda: len(injector.titles) == 3)
+    finally:
+        injector.stop()
