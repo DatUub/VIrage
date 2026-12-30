@@ -19,7 +19,7 @@ from itertools import pairwise
 from pathlib import Path
 from uuid import uuid4
 
-from virage.inject import inject, pe_identity, title_code_running
+from virage.inject import inject, pe_identity, title_code_running, title_mapped
 from virage.track_config import camera_path_csv, include_path, read_track
 from virage.tree import ProcessTree, module_loaded
 
@@ -84,11 +84,12 @@ def is_larp_port(executable):
     return stem in {"larp", "minixs"} or stem.startswith(("larp-", "larp_", "minixs-", "minixs_"))
 
 
-def build_port_command(executable, game_exe, target_args, title_args):
+def build_port_command(executable, game_exe, target_args, title_args, execute=True):
     """Return `(subcommand, argv)` to start the port.
 
     MiniXS takes `play <game>` when `--arg=play` comes first or a play-only flag
-    such as `--res` is given; every other port takes `run <game> --execute`.
+    such as `--res` is given; every other port takes `run <game> --execute`, or
+    `run <game>` without `execute` (--no-execute).
     """
     args = list(target_args)
     if is_larp_port(executable) and (
@@ -98,7 +99,8 @@ def build_port_command(executable, game_exe, target_args, title_args):
             args = args[1:]
         subcommand, command = "play", [executable, "play", game_exe, *args]
     else:
-        subcommand, command = "run", [executable, "run", game_exe, "--execute", *args]
+        flags = ["--execute"] if execute else []
+        subcommand, command = "run", [executable, "run", game_exe, *flags, *args]
     if title_args:
         command += ["--", *title_args]
     return subcommand, command
@@ -523,7 +525,7 @@ def wait_for_session(game, run, args, passes, monitor, report, tree=None, inject
     series = run / SESSION_DIR
     samples = []
     saves = SaveWatch(run / "victory.log")
-    hook_deadline = time.monotonic() + HOOK_TIMEOUT_SECONDS
+    hook_deadline = time.monotonic() + args.hook_timeout
     # The first pass may wait for the game to load; each next one, for the previous.
     deadline = time.monotonic() + args.startup_timeout
     last_sample = time.monotonic()
@@ -548,7 +550,7 @@ def wait_for_session(game, run, args, passes, monitor, report, tree=None, inject
             raise RunFailure(
                 "hook_not_loaded",
                 f"the VIrage DLL did not load into the port: no virage-loaded.txt after "
-                f"{HOOK_TIMEOUT_SECONDS} s. If the port loads DLLs from a mods folder, pass "
+                f"{args.hook_timeout} s. If the port loads DLLs from a mods folder, pass "
                 "--mods-dir; if it reads a DLL list from another variable, pass "
                 "--load-dlls-env.",
             )
@@ -720,6 +722,11 @@ class Injector(threading.Thread):
     engine as a child, and an engine may start itself again in a new process. So every
     process of the tree (`ProcessTree`) is watched, for the whole session.
 
+    With `early`, for a port that neither reads a DLL list nor has a mods folder, it injects
+    as soon as the title is mapped: virage.dll then holds the title at its entry point and
+    applies the startup patches before the first instruction, which is too late once the
+    title's code runs.
+
     Without a `dll` it loads nothing and only notes the process the port loaded virage.dll
     into: the end of the run depends on it (`GameEnd`).
     """
@@ -728,12 +735,13 @@ class Injector(threading.Thread):
     # Once virage.dll is in the game: a pass may be measured from then on.
     SLOW_SECONDS = 0.25
 
-    def __init__(self, tree, dll, identity, marker):
+    def __init__(self, tree, dll, identity, marker, early=False):
         super().__init__(daemon=True, name="virage-injector")
         self.tree = tree
         self.dll = dll and str(dll)
         self.identity = identity
         self.marker = marker
+        self.early = early
         # The processes virage.dll went into, or was found in, in order.
         self.targets = []
         # The same processes, as the tree gave them.
@@ -756,7 +764,8 @@ class Injector(threading.Thread):
 
     def runs_title(self, pid):
         """Whether process `pid` runs the title: its code does, or virage.dll is in it."""
-        if self.dll and title_code_running(pid, self.identity):
+        ready = title_mapped if self.early else title_code_running
+        if self.dll and ready(pid, self.identity):
             return True
         # Not looked at while a process that runs the title lives: a pass may be measured.
         return (
@@ -916,7 +925,9 @@ def record(args, passes):
         LARP_LOAD_DLLS_ENV if larp_port else DEFAULT_LOAD_DLLS_ENV
     )
     env_prefixes = args.env_prefix or list(LARP_ENV_PREFIXES if larp_port else DEFAULT_ENV_PREFIXES)
-    subcommand, command = build_port_command(executable, game_exe, args.target_arg, args.title_arg)
+    subcommand, command = build_port_command(
+        executable, game_exe, args.target_arg, args.title_arg, execute=not args.no_execute
+    )
     mods_dir = args.mods_dir.resolve(strict=True) if args.mods_dir else None
     if mods_dir and not mods_dir.is_dir():
         raise ValueError(f"--mods-dir: not a folder: {mods_dir}")
@@ -1109,7 +1120,11 @@ def record(args, passes):
             with game_exe.open("rb") as file:
                 identity = pe_identity(file.read(0x1000))
             injector = Injector(
-                tree, run_dll if inject_dll else None, identity, run / "virage-loaded.txt"
+                tree,
+                run_dll if inject_dll else None,
+                identity,
+                run / "virage-loaded.txt",
+                early=args.inject_early,
             )
             injector.start()
             samples = wait_for_session(game, run, args, passes, monitor, report, tree, injector)
@@ -1323,6 +1338,24 @@ def main():
     # Before 0.7 injection was opt-in; it is the default now.
     parser.add_argument("--inject", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument(
+        "--inject-early",
+        action="store_true",
+        help="Load virage.dll into the port as soon as the title is mapped, before its code "
+        "runs: for a port that neither reads a DLL list nor has a mods folder",
+    )
+    parser.add_argument(
+        "--no-execute",
+        action="store_true",
+        help="Start the port with `run <game>`, without --execute",
+    )
+    parser.add_argument(
+        "--hook-timeout",
+        type=int,
+        default=HOOK_TIMEOUT_SECONDS,
+        help="Seconds the port may take to have virage.dll in the game: raise it for a port "
+        "that prepares shaders before it loads the title",
+    )
+    parser.add_argument(
         "--startup-timeout",
         type=int,
         default=300,
@@ -1349,7 +1382,9 @@ def main():
     args = parser.parse_args()
     if args.track is None:
         parser.error("the following arguments are required: --track")
-    if args.startup_timeout < 1 or args.idle_timeout < 1:
+    if args.inject_early and (args.no_inject or args.mods_dir):
+        parser.error("--inject-early: --no-inject and --mods-dir leave loading to the port")
+    if min(args.startup_timeout, args.idle_timeout, args.hook_timeout) < 1:
         parser.error("Timeouts must be positive")
     if not all(0 <= value <= 100 for value in (args.max_background_cpu, args.max_background_gpu)):
         parser.error("Load limits must be percentages in [0, 100]")

@@ -66,7 +66,7 @@ def test_stalled_counters_do_not_hide_game_exit(tmp_path):
             return None
 
     game = Game()
-    args = SimpleNamespace(startup_timeout=600)
+    args = SimpleNamespace(startup_timeout=600, hook_timeout=90)
     with pytest.raises(record.RunFailure) as failure:
         record.wait_for_session(
             game, tmp_path, args, [SimpleNamespace(seconds=10)], StalledMonitor(), {}
@@ -106,7 +106,7 @@ def test_first_pass_gets_full_counter_grace_after_slow_startup(tmp_path, monkeyp
         record.wait_for_session(
             Game(),
             tmp_path,
-            SimpleNamespace(startup_timeout=600),
+            SimpleNamespace(startup_timeout=600, hook_timeout=90),
             [SimpleNamespace(seconds=46)],
             Monitor(),
             {},
@@ -617,7 +617,7 @@ def test_short_processes_do_not_hide_the_background_load(tmp_path, monkeypatch, 
     samples = record.wait_for_session(
         game,
         tmp_path,
-        SimpleNamespace(startup_timeout=600),
+        SimpleNamespace(startup_timeout=600, hook_timeout=90),
         [SimpleNamespace(seconds=10)],
         FakeMonitor(None, None, None),
         {},
@@ -682,7 +682,7 @@ def test_load_of_a_new_game_process_is_not_background(tmp_path):
     samples = record.wait_for_session(
         game,
         tmp_path,
-        SimpleNamespace(startup_timeout=600),
+        SimpleNamespace(startup_timeout=600, hook_timeout=90),
         [SimpleNamespace(seconds=10)],
         monitor,
         {},
@@ -710,6 +710,32 @@ def test_port_that_loads_the_dll_is_not_injected(launch, monkeypatch):
     code, report = launch("complete")
     assert code == 0, report.get("reason")
     assert calls == [] and report["launch"]["inject"] == "port"
+
+
+def test_inject_early_waits_for_the_mapped_title_only(launch, monkeypatch, engine):
+    """A port that loads no mod: the child gets virage.dll before the title's code runs."""
+    monkeypatch.setattr("virage.record.title_code_running", lambda pid, identity: False)
+    monkeypatch.setattr(
+        "virage.record.title_mapped", lambda pid, identity: pid in engine.children()
+    )
+    code, report = launch("launcher", "--inject-early", "--no-execute")
+    assert (code, report["status"]) == (0, "complete"), report.get("reason")
+    assert engine.calls == engine.children()
+    assert report["launch"]["inject"] == "injected"
+    [command] = launch.commands
+    assert command[1] == "run" and "--execute" not in command
+
+
+@pytest.mark.parametrize("option", [["--no-inject"], ["--mods-dir", "."]])
+def test_inject_early_needs_the_runner_to_inject(launch, option):
+    with pytest.raises(SystemExit):
+        launch("complete", "--inject-early", *option)
+
+
+def test_hook_timeout_is_the_time_a_port_gets_to_load_the_dll(launch):
+    code, report = launch("no_hook", "--hook-timeout", "1")
+    assert report["failure"]["code"] == "hook_not_loaded"
+    assert "after 1 s" in report["reason"]
 
 
 def test_failed_injection_is_hook_not_loaded(launch, monkeypatch):

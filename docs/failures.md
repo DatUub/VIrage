@@ -26,7 +26,7 @@ keeps its meaning once published; new causes get new numbers.
 | 17 | `scenario_mismatch` | A run document is not the pass it stands for: its pass note names another pass, another track hash, or no track. Or the game started again in a new process after a pass was recorded (v0.7: the events did not match the track) |
 | 18 | `frame_data` | The game ended normally without a run document for every pass, or one is unreadable |
 | 19 | `tooling` | Load counters, Windows Performance Recorder or process cleanup failed |
-| 20 | `hook_not_loaded` | `virage.dll` is not in the game: no `virage-loaded.txt` in the run folder 90 s after launch, or the runner could not load it into the port. Check that the port runs the game, then try `--load-dlls-env` or `--mods-dir` (see [Other ports](usage.md#other-ports)) |
+| 20 | `hook_not_loaded` | `virage.dll` is not in the game: no `virage-loaded.txt` in the run folder 90 s after launch (`--hook-timeout`), or the runner could not load it into the port. Check that the port runs the game, then try `--load-dlls-env`, `--mods-dir` or `--inject-early` (see [Other ports](usage.md#other-ports)) |
 | 21 | `run_invalid` | The VIrage DLL rejected a measured run (verifier, cancelled series, a result it could not write). `failure.game_exit_code` is 21, or `failure.pass` names the pass whose run document is not valid |
 | 22 | `setup_failed` | The VIrage DLL could not start: route missing, game build not verified, hooks refused. `failure.game_exit_code` is 22 |
 
