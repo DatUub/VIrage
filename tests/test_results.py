@@ -420,3 +420,38 @@ def test_summarize_background_load_sorts_out_of_order_and_handles_empty():
         "peak_background_cpu_percent": 20.0,
         "peak_background_gpu_engine_percent": 6.0,
     }
+
+
+def test_sampling_gap_breaks_overload_streak_without_inflating_duration(tmp_path):
+    second = 1_000_000_000
+    write_document(tmp_path / record.SESSION_DIR / "run_01.json", 0, 10 * second)
+    report = passes(1)
+    report["limits"] = {"max_overload_seconds": 5}
+    samples = [
+        sample_at(1, overloaded=True, cpu=25.0, gpu=10.0),
+        sample_at(7, overloaded=True, cpu=22.0, gpu=8.0),
+    ]
+    record.read_documents(tmp_path, report, samples)
+    entry = report["passes"][0]
+    assert entry["status"] == "complete"
+    assert entry["background_load"] == {
+        "overloaded_samples": 2,
+        "longest_overload_seconds": 1.0,
+        "peak_background_cpu_percent": 25.0,
+        "peak_background_gpu_engine_percent": 10.0,
+    }
+
+
+def test_trailing_overload_sample_clamped_to_pass_end(tmp_path):
+    second = 1_000_000_000
+    write_document(tmp_path / record.SESSION_DIR / "run_01.json", 0, 10 * second)
+    report = passes(1)
+    report["limits"] = {"max_overload_seconds": 1}
+    samples = [sample_at(9.8, overloaded=True, cpu=30.0, gpu=12.0)]
+    record.read_documents(tmp_path, report, samples)
+    entry = report["passes"][0]
+    assert entry["status"] == "complete"
+    assert entry["background_load"]["overloaded_samples"] == 1
+    assert entry["background_load"]["longest_overload_seconds"] == pytest.approx(0.2)
+    assert entry["background_load"]["peak_background_cpu_percent"] == 30.0
+    assert entry["background_load"]["peak_background_gpu_engine_percent"] == 12.0

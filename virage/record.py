@@ -646,14 +646,18 @@ def document_pass(document):
     return None
 
 
-def summarize_background_load(usable, timeline=None):
+def summarize_background_load(usable, timeline=None, end_qpc_ns=None):
     """Summarize usable background-load samples inside one pass window.
 
     Samples in `timeline` (defaulting to `usable`) are sorted by `qpc_ns`. Each
-    sample covers `next.qpc_ns - sample.qpc_ns`, or `LoadMonitor.INTERVAL_MS`
-    (1 s) for the last sample. Contiguous usable overloaded samples form a
-    streak; a clean or `unclear` sample resets the streak. Counts and peak
-    percentages come from `usable` samples only.
+    sample covers `next.qpc_ns - sample.qpc_ns` when that gap is within
+    `max_gap_ns` (2 × `LoadMonitor.INTERVAL_MS`, 2 s). A larger gap credits one
+    interval (clamped to `end_qpc_ns` when provided) and breaks the streak so a
+    monitor restart or stall does not inflate overload duration. The final
+    sample covers `LoadMonitor.INTERVAL_MS` (1 s), clamped to `end_qpc_ns` when
+    provided. Contiguous usable overloaded samples form a streak; a clean or
+    `unclear` sample resets the streak. Counts and peak percentages come from
+    `usable` samples only.
     """
     overloaded_samples = sum(1 for sample in usable if sample.get("overloaded"))
     cpu_values = [
@@ -671,6 +675,7 @@ def summarize_background_load(usable, timeline=None):
         key=lambda sample: sample["qpc_ns"],
     )
     default_step_ns = LoadMonitor.INTERVAL_MS * 1_000_000
+    max_gap_ns = 2 * default_step_ns
     streak_ns = 0
     longest_ns = 0
     for index, sample in enumerate(ordered):
@@ -678,9 +683,23 @@ def summarize_background_load(usable, timeline=None):
             streak_ns = 0
             continue
         if index + 1 < len(ordered):
-            step_ns = max(0, ordered[index + 1]["qpc_ns"] - sample["qpc_ns"])
+            gap_ns = max(0, ordered[index + 1]["qpc_ns"] - sample["qpc_ns"])
+            if gap_ns > max_gap_ns:
+                step_ns = (
+                    default_step_ns
+                    if end_qpc_ns is None
+                    else min(default_step_ns, max(0, end_qpc_ns - sample["qpc_ns"]))
+                )
+                longest_ns = max(longest_ns, streak_ns + step_ns)
+                streak_ns = 0
+                continue
+            step_ns = gap_ns
         else:
-            step_ns = default_step_ns
+            step_ns = (
+                default_step_ns
+                if end_qpc_ns is None
+                else min(default_step_ns, max(0, end_qpc_ns - sample["qpc_ns"]))
+            )
         streak_ns += step_ns
         longest_ns = max(longest_ns, streak_ns)
     return {
@@ -726,7 +745,7 @@ def read_documents(run, report, samples):
         within = [sample for sample in samples if begin <= sample["qpc_ns"] < end]
         usable = [sample for sample in within if not sample.get("unclear")]
         unclear = len(within) - len(usable)
-        load_summary = summarize_background_load(usable, within)
+        load_summary = summarize_background_load(usable, within, end_qpc_ns=end)
         entry["load_samples"] = {"usable": len(usable), "unclear": unclear}
         entry["background_load"] = load_summary
         max_overload = report.get("limits", {}).get("max_overload_seconds") or 0
