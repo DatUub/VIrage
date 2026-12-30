@@ -2638,12 +2638,12 @@ pub(crate) mod tests {
             );
         }
 
-        // 3. New VIrage 1.0.0 runs compare cleanly against legacy BenchFlight 0.1.0 runs and render report.html.
+        // 3. New VIrage runs compare cleanly against legacy BenchFlight 0.1.0 runs and render report.html.
         let (v1_json, v1_csv, _) = honest_run(0);
         let v1_doc: Value = serde_json::from_str(&v1_json).unwrap();
         assert_eq!(v1_doc["schema"], json!("virage.run"));
         assert_eq!(v1_doc["mod"]["name"], json!("VIrage"));
-        assert_eq!(v1_doc["mod"]["version"], json!("1.0.0"));
+        assert_eq!(v1_doc["mod"]["version"], json!(env!("CARGO_PKG_VERSION")));
         assert!(report::canonical_report(&v1_doc).starts_with("virage.run.v1\n"));
 
         let new_runs = vec![
@@ -2653,7 +2653,7 @@ pub(crate) mod tests {
         let new_sum = series::series_summary(&new_runs, 2, Vec::new());
         assert_eq!(new_sum["schema"], json!("virage.series"));
         assert_eq!(new_sum["mod"]["name"], json!("VIrage"));
-        assert_eq!(new_sum["mod"]["version"], json!("1.0.0"));
+        assert_eq!(new_sum["mod"]["version"], json!(env!("CARGO_PKG_VERSION")));
         assert!(series::is_series_schema(series::SERIES_SCHEMA) && series::is_series_schema(series::LEGACY_SERIES_SCHEMA));
         assert!(series::is_compare_schema(series::COMPARE_SCHEMA) && series::is_compare_schema(series::LEGACY_COMPARE_SCHEMA));
         let cmp = series::compare(&legacy_sum, &new_sum);

@@ -23,7 +23,8 @@ pub(super) struct Entry {
     pub test: String,
     pub preset: String,
     pub upscaler: String,
-    pub history: Vec<(f32, f32)>,
+    /// End time (seconds), mean frame time and longest frame (ms) per interval.
+    pub history: Vec<(f32, f32, f32)>,
     pub example: String,
 }
 
@@ -148,7 +149,8 @@ fn entry(row: &SeriesRow, names: &[String], cfg: &GuiConfig) -> Entry {
                         peak = peak.max(f.dt_ms as f32);
                     }
                     if count > 0 {
-                        e.history.push((sum / count as f32, peak));
+                        let end_s = chunk.last().unwrap().elapsed_ms as f32 / 1000.;
+                        e.history.push((end_s, sum / count as f32, peak));
                     }
                 }
             }
@@ -512,11 +514,7 @@ mod interaction {
         }
     }
 
-    fn build_library(
-        ctx: &egui::Context,
-        root: &super::tests::Temp,
-        count: usize,
-    ) -> CompanionApp {
+    fn build_library(ctx: &egui::Context, root: &super::tests::Temp, count: usize) -> CompanionApp {
         install_system_fonts(ctx, &system_root_dir()).unwrap();
         let mut app = CompanionApp::load_workspace(ctx, root.0.join("config.json")).unwrap();
         app.pending_scan = None;
@@ -542,6 +540,88 @@ mod interaction {
         app.results = std::mem::take(&mut lib.rows);
         app.workspace.lib = lib;
         app
+    }
+
+    #[test]
+    fn comparison_names_and_metrics_precede_the_settings_review() {
+        let root = super::tests::Temp::new("same_build");
+        let ctx = egui::Context::default();
+        let mut app = build_library(&ctx, &root, 2);
+        app.tab = Tab::Compare;
+        app.comparison_dirty = true;
+        for row in &mut app.results {
+            row.selected = true;
+            let info = app.workspace.lib.info.get_mut(&row.dir).unwrap();
+            info.build = "Twins".into();
+            info.date = "2026-01-01T12:00:00Z".into();
+        }
+        let size = Vec2::new(1500., 1200.);
+        render_at_size(&ctx, &mut app, size, vec![]);
+        let parts = render_at_size(&ctx, &mut app, size, vec![]);
+        let y = |name: &str| {
+            parts
+                .iter()
+                .find(|(t, _)| t == name)
+                .unwrap_or_else(|| panic!("missing {name}: {parts:?}"))
+                .1
+                .y
+        };
+        for tag in ["A", "B"] {
+            assert!(y(&format!("{tag} · 2026-01-01 12:00 · Twins")) < y("Average fps"));
+        }
+        assert!(y("Average fps") < y("Settings"));
+    }
+
+    #[test]
+    fn detail_hover_updates_as_the_pointer_moves() {
+        let root = super::tests::Temp::new("moving_hover");
+        let ctx = egui::Context::default();
+        let mut app = build_library(&ctx, &root, 1);
+        app.tab = Tab::Detail;
+        let r = &mut app.results[0];
+        let info = app.workspace.lib.info.get_mut(&r.dir).unwrap();
+        info.history = vec![(1., 10., 15.), (2., 20., 55.)];
+        r.valid_docs[0].1["telemetry"] =
+            serde_json::json!({"columns":["vram_mb"],"series":[[1024],[null],[2048]]});
+        app.workspace.detail = Some(r.dir.clone());
+        let size = Vec2::new(1400., 1200.);
+        let mut frame = |x, y| {
+            render_at_size(
+                &ctx,
+                &mut app,
+                size,
+                vec![egui::Event::PointerMoved(Pos2::new(x, y))],
+            )
+        };
+        frame(0., 0.);
+        let parts = frame(0., 0.);
+        let pos = |name: &str| {
+            parts
+                .iter()
+                .find(|(t, _)| t == name)
+                .unwrap_or_else(|| panic!("{name}: {parts:?}"))
+                .1
+        };
+        let y = pos("50%").y - 80.;
+        let left = pos("0%").x;
+        let right = pos("100%").x;
+        let check = |items: Vec<(String, Pos2)>, needle: &str| {
+            assert!(
+                items.iter().any(|(t, _)| t.contains(needle)),
+                "missing {needle}: {items:?}"
+            );
+        };
+        frame(left + 5., y);
+        check(frame(left + 12., y), "100.0 fps");
+        check(frame(right - 12., y), "55.0 ms peak");
+        let y = pos("2.00 GiB peak").y + 22.;
+        frame(left, y);
+        check(frame(left + 10., y), "Video memory · 1.00 GiB");
+        check(frame((left + right) / 2., y), "No sample");
+        check(frame(right - 10., y), "Video memory · 2.00 GiB");
+        let y = pos("Average fps · The vertical mark shows the 1% low.").y + 24.;
+        frame(right - 15., y);
+        check(frame(right - 10., y), "fps average");
     }
 
     #[test]

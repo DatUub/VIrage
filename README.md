@@ -19,7 +19,7 @@ You do **not** need Cargo, Rust, Python, Git, or PowerShell. Everything works th
 1. Open the [Releases page](https://github.com/VIrage-bench/VIrage/releases).
 2. Download the bundle that includes **`VIrage-App.exe` and `mods\VIrage.asi`** so one-click install works in Step 4:
    - **`virage-v<version>-headless-win-x64.zip`** — ready-to-use automated bundle (`VIrage-App.exe`, `mods\VIrage.asi`, `mods\VIrage.ini`, and `mods\routes\`; runs a benchmark when you start it from the app and closes the game after the run, without F6 or the live overlay).
-   - *(The interactive **F6 + live overlay** `VIrage.asi` is not part of the v1.0.0 downloads; it is planned for a later version, see [#145](https://github.com/VIrage-bench/VIrage/issues/145). Until then you can build `dist\VIrage-<version>\` yourself with `tools\package.ps1`, see [Building from Source](#building-from-source). If you instead want the command-line multi-zone track runner `virage.exe`, grab `virage-v<version>-win-x64.zip` — see [docs/usage.md](docs/usage.md).)*
+   - *(The interactive **F6 + live overlay** `VIrage.asi` is not part of the v1.0.1 downloads; it is planned for a later version, see [#145](https://github.com/VIrage-bench/VIrage/issues/145). Until then you can build `dist\VIrage-<version>\` yourself with `tools\package.ps1`, see [Building from Source](#building-from-source). If you instead want the command-line multi-zone track runner `virage.exe`, grab `virage-v<version>-win-x64.zip` — see [docs/usage.md](docs/usage.md).)*
 
 ### 2. Unpack (and where to put it)
 1. Right-click the ZIP file → **Extract All…**
@@ -48,7 +48,7 @@ Don't touch mouse or keyboard while the flight is running:
 - **Option A — Launch straight from the app:**
   1. On **Test**, tick one or more builds, choose the picture preset and length, then click **Start test**. For a different route, use **Advanced options**. **Add to queue** lets you schedule multiple setups.
   2. *(Optional: the app waits until your PC is idle so background programs don't ruin your FPS.)*
-- **Option B — Start inside the game with F6** *(not in the v1.0.0 downloads: only with an interactive `VIrage.asi` you built yourself, planned for a later version)*:
+- **Option B — Start inside the game with F6** *(not in the v1.0.1 downloads: only with an interactive `VIrage.asi` you built yourself, planned for a later version)*:
   1. Start your port normally and load into the game world (standing on foot, not in a car, no menu open).
   2. Press **F6** (change the key anytime in the app or `VIrage.ini`).
   3. Wait ~10 s for warm-up, then let the 60 s flight finish (short beeps mark start and end).
@@ -103,7 +103,7 @@ What we tested ourselves, with which version and how VIrage was started. **Works
 
 Direct boot (no save, no menus) works on every port marked **Works**, through the entry gate or the port's own callback. We update this table when a port is tested again or a new one is added.
 
-> **Tip for first-time interactive runs (F6, not in the v1.0.0 downloads):** If you launch into a brand-new save interactively (without unattended Direct Boot), finish the opening story intro before benchmarking — the intro renders a much lighter scene and can interrupt the flight. Every run records whether the intro was active so results can't be mixed up accidentally.
+> **Tip for first-time interactive runs (F6, not in the v1.0.1 downloads):** If you launch into a brand-new save interactively (without unattended Direct Boot), finish the opening story intro before benchmarking — the intro renders a much lighter scene and can interrupt the flight. Every run records whether the intro was active so results can't be mixed up accidentally.
 
 ---
 
@@ -117,7 +117,7 @@ Direct boot (no save, no menus) works on every port marked **Works**, through th
 - Multi-zone **VIrage TOML tracks** (`tracks/`): see [docs/scenarios.md](docs/scenarios.md).
 
 ### Live status overlay
-*Interactive build only: not in the v1.0.0 downloads, planned for a later version together with F6.*
+*Interactive build only: not in the v1.0.1 downloads, planned for a later version together with F6.*
 
 A small, click-through panel at the top right of the game window shows progress, warm-up, warnings, and where results were saved. It is a separate Win32 window (never drawn into the game's frames or hooked into D3D12/DXGI).
 
@@ -329,7 +329,7 @@ powershell -ExecutionPolicy Bypass -File tools\package.ps1 -Headless
 VIrage's full Git history is mirrored on [Radicle](https://radicle.dev), a peer-to-peer code network. If this GitHub repository ever becomes unavailable, the code, all branches and all release tags stay available there.
 
 - **Repository ID:** `rad:z3bSg6zb7w1REcpgmD8Uxxmaw3c9A`
-- **Browse it:** <https://radicle.network/nodes/radicle.nvds.be/rad:z3bSg6zb7w1REcpgmD8Uxxmaw3c9A>
+- **Browse it:** each server below keeps its own copy, so if one is offline or late, try another: [radicle.jobby.work](https://radicle.network/nodes/radicle.jobby.work/rad:z3bSg6zb7w1REcpgmD8Uxxmaw3c9A), [radicle.blackprism.org](https://radicle.network/nodes/radicle.blackprism.org/rad:z3bSg6zb7w1REcpgmD8Uxxmaw3c9A) or [radicle.jarg.io](https://radicle.network/nodes/radicle.jarg.io/rad:z3bSg6zb7w1REcpgmD8Uxxmaw3c9A).
 - **Clone it** (needs the [Radicle CLI](https://radicle.dev/install)): `rad clone rad:z3bSg6zb7w1REcpgmD8Uxxmaw3c9A`
 - **Help keep it online:** `rad seed rad:z3bSg6zb7w1REcpgmD8Uxxmaw3c9A` on any machine running a Radicle node.
 
